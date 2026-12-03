@@ -303,8 +303,22 @@ export class GameSceneEngine {
       userPlayer.name = profile.playerName;
       if (userPlayer.shirtNumber !== profile.shirtNumber) {
         userPlayer.shirtNumber = profile.shirtNumber;
-        this.initPlayers();
+        const oldRig = this.playerRigs.get(userPlayer.id);
+        if (oldRig) {
+          this.scene.remove(oldRig.root);
+          oldRig.dispose();
+        }
+        const newRig = createPlayerRig(userPlayer);
+        this.playerRigs.set(userPlayer.id, newRig);
+        this.scene.add(newRig.root);
+        updatePlayerRigVisual(
+          newRig,
+          userPlayer,
+          userPlayer.id === this.matchManager.controlledPlayerId,
+          this.simTime,
+        );
       }
+      this.emitHudSnapshot();
     }
   }
 
