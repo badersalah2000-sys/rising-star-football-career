@@ -1,55 +1,56 @@
 import * as THREE from 'three';
+import { AnimationStateKey, ClonedPlayerModel, FootballAssetManager, ModelSlotKey } from './AssetManager';
 import { PlayerSimData } from './MatchManager';
 import { PITCH_CONFIG, TEAMS } from './types';
 
-export interface SharedPlayerGeometries {
+export interface SharedOverlayGeometries {
   shadowGeo: THREE.PlaneGeometry;
   ringGeo: THREE.RingGeometry;
   innerRingGeo: THREE.RingGeometry;
   chevronGeo: THREE.ShapeGeometry;
-  pelvisGeo: THREE.CylinderGeometry;
-  shortsLegGeo: THREE.CylinderGeometry;
-  torsoGeo: THREE.LatheGeometry;
-  collarGeo: THREE.TorusGeometry;
-  neckGeo: THREE.CylinderGeometry;
-  headGeo: THREE.SphereGeometry;
-  earGeo: THREE.SphereGeometry;
-  hairCapGeo: THREE.SphereGeometry;
-  hairTopGeo: THREE.BoxGeometry;
-  hairPuffGeo: THREE.SphereGeometry;
-  headbandGeo: THREE.TorusGeometry;
-  thighGeo: THREE.CylinderGeometry;
-  shinGeo: THREE.CylinderGeometry;
-  sockCuffGeo: THREE.CylinderGeometry;
-  bootUpperGeo: THREE.BoxGeometry;
-  bootToeGeo: THREE.SphereGeometry;
-  bootSoleGeo: THREE.BoxGeometry;
-  studGeo: THREE.CylinderGeometry;
-  shoulderCapGeo: THREE.SphereGeometry;
-  sleeveGeo: THREE.CylinderGeometry;
-  forearmGeo: THREE.CylinderGeometry;
-  wristTapeGeo: THREE.CylinderGeometry;
-  handGeo: THREE.SphereGeometry;
-  gkGloveGeo: THREE.BoxGeometry;
+  shadowMat: THREE.MeshBasicMaterial;
+  ringMat: THREE.MeshBasicMaterial;
+  innerRingMat: THREE.MeshBasicMaterial;
+  chevronMat: THREE.MeshBasicMaterial;
   dispose: () => void;
+}
+
+export interface PlayerVisualStateInput {
+  dt: number;
+  timeNow: number;
+  isControlled: boolean;
+  isGoalCelebration: boolean;
+  celebratingTeam: 'home' | 'away' | null;
+  ballX: number;
+  ballY: number;
+  ballZ: number;
+  ballVx: number;
+  ballVz: number;
+  kickKind?: 'pass' | 'through' | 'shoot' | null;
 }
 
 export interface PlayerVisualRig {
   root: THREE.Group;
   bodyPivot: THREE.Group;
-  headPivot: THREE.Group;
-  leftHipPivot: THREE.Group;
-  rightHipPivot: THREE.Group;
-  leftKneePivot: THREE.Group;
-  rightKneePivot: THREE.Group;
-  leftShoulderPivot: THREE.Group;
-  rightShoulderPivot: THREE.Group;
-  leftElbowPivot: THREE.Group;
-  rightElbowPivot: THREE.Group;
+  divePivot: THREE.Group;
   selectionGroup: THREE.Group;
   selectionRing: THREE.Mesh;
+  model: ClonedPlayerModel | null;
+  mixer: THREE.AnimationMixer | null;
+  actions: Partial<Record<AnimationStateKey, THREE.AnimationAction>>;
+  jerseyMat: THREE.MeshStandardMaterial | null;
+  jerseyTex: THREE.CanvasTexture | null;
   prevFacing: number;
+  prevKickTimer: number;
+  prevTackleCooldown: number;
+  jumpCooldown: number;
+  diveCooldown: number;
+  diveTilt: number;
+  activeOneShot: AnimationStateKey | null;
+  oneShotRemaining: number;
   smoothedTurnBank: number;
+  locoWeights: Record<'Idle' | 'Walk' | 'Run' | 'Sprint' | 'Turn' | 'Goal_Celebration', number>;
+  updateJerseyAppearance: (player: PlayerSimData) => void;
   dispose: () => void;
 }
 
@@ -86,11 +87,10 @@ function createJerseyTexture(
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  // Base fabric color
   ctx.fillStyle = primaryHex;
   ctx.fillRect(0, 0, w, h);
 
-  // Vertical athletic jacquard stripes
+  // Subtle athletic jacquard stripes
   ctx.fillStyle = isAway ? 'rgba(0, 0, 0, 0.09)' : 'rgba(255, 255, 255, 0.07)';
   for (let x = 0; x < w; x += 32) {
     ctx.fillRect(x, 0, 14, h);
@@ -103,26 +103,25 @@ function createJerseyTexture(
   ctx.fillRect(376, 120, 18, 392);
   ctx.globalAlpha = 1.0;
 
-  // Shoulder yoke & hem trim
+  // Collar yoke & hem trim
   ctx.fillStyle = secondaryHex;
   ctx.fillRect(0, 0, w, 28);
   ctx.fillRect(0, h - 20, w, 20);
 
-  // Subtle fabric weave micro-lines
+  // Fabric weave micro-lines
   ctx.fillStyle = 'rgba(0, 0, 0, 0.05)';
   for (let y = 0; y < h; y += 6) {
     ctx.fillRect(0, y, w, 1);
   }
 
-  // Front Chest Details (LatheGeometry u=0 / u=1 wraps across x=0 and x=512 -> +Z Front!)
-  // Draw diagonal chest sash + geometric club badge near left chest (x ~ 42, wrapped)
+  // Front chest accent sash (u=0/u=1 wraps across +Z front)
   ctx.fillStyle = secondaryHex;
   ctx.globalAlpha = 0.22;
   ctx.fillRect(0, 185, 85, 58);
   ctx.fillRect(w - 85, 185, 85, 58);
   ctx.globalAlpha = 1.0;
 
-  // Front crest emblem on left chest (x = 46)
+  // Club badge on left chest
   ctx.fillStyle = '#0f172a';
   ctx.strokeStyle = secondaryHex;
   ctx.lineWidth = 4;
@@ -137,14 +136,14 @@ function createJerseyTexture(
   ctx.fill();
   ctx.stroke();
 
-  // Front miniature chest number on right chest (x = 466)
+  // Front chest number
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 32px "Barlow Condensed", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(String(number), 466, 134);
 
-  // Back of Jersey (u = 0.5 -> x = 256 -> -Z Back, facing broadcast chase camera!)
+  // Back of jersey (u = 0.5 -> x = 256 -> -Z back)
   const surname = (playerName.split(' ').pop() || playerName).toUpperCase().slice(0, 11);
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
@@ -153,7 +152,7 @@ function createJerseyTexture(
   ctx.strokeText(surname, 256, 108);
   ctx.fillText(surname, 256, 108);
 
-  // Large crisp squad number on back
+  // Large squad number
   ctx.font = '900 176px "Barlow Condensed", sans-serif';
   ctx.lineWidth = 11;
   ctx.strokeText(String(number), 256, 265);
@@ -180,7 +179,6 @@ function createFaceTexture(skinHex: number, hairHex: number, hasBeard: boolean):
   ctx.fillStyle = skinCss;
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle cheekbone & jawline contour shading around front (u=0.5 -> x=128)
   const cheekGrad = ctx.createRadialGradient(128, 128, 12, 128, 136, 78);
   cheekGrad.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
   cheekGrad.addColorStop(0.7, 'rgba(0, 0, 0, 0.0)');
@@ -188,7 +186,7 @@ function createFaceTexture(skinHex: number, hairHex: number, hasBeard: boolean):
   ctx.fillStyle = cheekGrad;
   ctx.fillRect(0, 0, size, size);
 
-  // Back of neck/hairline blend
+  // Back of head / hairline
   ctx.fillStyle = hairCss;
   ctx.fillRect(0, 0, 42, 130);
   ctx.fillRect(214, 0, 42, 130);
@@ -204,7 +202,7 @@ function createFaceTexture(skinHex: number, hairHex: number, hasBeard: boolean):
   ctx.lineTo(160, 108);
   ctx.stroke();
 
-  // Eyes (sclera + iris + pupil)
+  // Eyes
   for (const ex of [107, 149]) {
     ctx.fillStyle = '#f8fafc';
     ctx.beginPath();
@@ -222,7 +220,7 @@ function createFaceTexture(skinHex: number, hairHex: number, hasBeard: boolean):
     ctx.fill();
   }
 
-  // Nose bridge shadow
+  // Nose shadow
   ctx.fillStyle = shadowCss;
   ctx.beginPath();
   ctx.moveTo(128, 120);
@@ -231,7 +229,6 @@ function createFaceTexture(skinHex: number, hairHex: number, hasBeard: boolean):
   ctx.closePath();
   ctx.fill();
 
-  // Athletic beard/stubble on some players
   if (hasBeard) {
     ctx.fillStyle = hairCss;
     ctx.globalAlpha = 0.55;
@@ -268,20 +265,17 @@ function createFootballTextures(): { albedo: THREE.CanvasTexture; bump: THREE.Ca
   bumpCanvas.height = h;
   const bCtx = bumpCanvas.getContext('2d')!;
 
-  // Pearl-white match leather base
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(0, 0, w, h);
 
   bCtx.fillStyle = '#d4d4d4';
   bCtx.fillRect(0, 0, w, h);
 
-  // Subtle polyurethane dimple grain
   bCtx.fillStyle = 'rgba(255, 255, 255, 0.25)';
   for (let i = 0; i < 6500; i++) {
     bCtx.fillRect(Math.random() * w, Math.random() * h, 2, 2);
   }
 
-  // Modern aerodynamic championship panels + stitched seams
   const cols = 6;
   const rows = 3;
   for (let r = 0; r < rows; r++) {
@@ -290,7 +284,6 @@ function createFootballTextures(): { albedo: THREE.CanvasTexture; bump: THREE.Ca
       const cy = (r + 0.5) * (h / rows);
       const rad = 46;
 
-      // Dark midnight pentagon/chevron motif
       ctx.fillStyle = (r + c) % 2 === 0 ? '#0f172a' : '#1e293b';
       ctx.beginPath();
       for (let s = 0; s < 5; s++) {
@@ -303,12 +296,10 @@ function createFootballTextures(): { albedo: THREE.CanvasTexture; bump: THREE.Ca
       ctx.closePath();
       ctx.fill();
 
-      // Gold & electric-blue aerodynamic accent border
       ctx.strokeStyle = (r + c) % 2 === 0 ? '#facc15' : '#38bdf8';
       ctx.lineWidth = 4;
       ctx.stroke();
 
-      // Recessed seam groove on bump map
       bCtx.strokeStyle = '#303030';
       bCtx.lineWidth = 6;
       bCtx.beginPath();
@@ -324,7 +315,6 @@ function createFootballTextures(): { albedo: THREE.CanvasTexture; bump: THREE.Ca
     }
   }
 
-  // Continuous speed seam lines connecting panels
   ctx.strokeStyle = '#cbd5e1';
   ctx.lineWidth = 3;
   bCtx.strokeStyle = '#404040';
@@ -399,12 +389,11 @@ export function createBallVisual(maxAnisotropy = 4): {
   };
 }
 
-export function createSharedPlayerGeometries(): SharedPlayerGeometries {
+export function createSharedOverlayGeometries(): SharedOverlayGeometries {
   const shadowGeo = new THREE.PlaneGeometry(1.22, 1.22);
   const ringGeo = new THREE.RingGeometry(0.56, 0.68, 32);
   const innerRingGeo = new THREE.RingGeometry(0.46, 0.50, 32);
 
-  // Forward directional tactical chevron pointing +Z in local XZ plane
   const chevronShape = new THREE.Shape();
   chevronShape.moveTo(0, 0.92);
   chevronShape.lineTo(0.16, 0.72);
@@ -413,624 +402,541 @@ export function createSharedPlayerGeometries(): SharedPlayerGeometries {
   chevronShape.closePath();
   const chevronGeo = new THREE.ShapeGeometry(chevronShape);
 
-  const pelvisGeo = new THREE.CylinderGeometry(0.185, 0.19, 0.16, 14);
-  const shortsLegGeo = new THREE.CylinderGeometry(0.102, 0.095, 0.22, 12);
-
-  // Sculpted athletic V-tapered torso (waist -> ribcage -> broad chest -> shoulders)
-  const torsoProfile = [
-    new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.175, 0.02),
-    new THREE.Vector2(0.172, 0.14),
-    new THREE.Vector2(0.205, 0.30),
-    new THREE.Vector2(0.242, 0.44),
-    new THREE.Vector2(0.225, 0.53),
-    new THREE.Vector2(0.105, 0.57),
-    new THREE.Vector2(0.0, 0.57),
-  ];
-  const torsoGeo = new THREE.LatheGeometry(torsoProfile, 18);
-  const collarGeo = new THREE.TorusGeometry(0.088, 0.02, 8, 18);
-  const neckGeo = new THREE.CylinderGeometry(0.064, 0.074, 0.12, 12);
-
-  // phiStart = -Math.PI/2 places u=0.5 squarely at +Z (front face)
-  const headGeo = new THREE.SphereGeometry(0.132, 20, 16, -Math.PI / 2, Math.PI * 2);
-  const earGeo = new THREE.SphereGeometry(0.03, 8, 8);
-  const hairCapGeo = new THREE.SphereGeometry(0.14, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.54);
-  const hairTopGeo = new THREE.BoxGeometry(0.16, 0.06, 0.19);
-  const hairPuffGeo = new THREE.SphereGeometry(0.082, 10, 8);
-  const headbandGeo = new THREE.TorusGeometry(0.135, 0.015, 8, 22);
-
-  const thighGeo = new THREE.CylinderGeometry(0.088, 0.072, 0.40, 12);
-  const shinGeo = new THREE.CylinderGeometry(0.068, 0.052, 0.39, 12);
-  const sockCuffGeo = new THREE.CylinderGeometry(0.073, 0.071, 0.055, 12);
-  const bootUpperGeo = new THREE.BoxGeometry(0.105, 0.078, 0.19);
-  const bootToeGeo = new THREE.SphereGeometry(0.052, 10, 8);
-  const bootSoleGeo = new THREE.BoxGeometry(0.11, 0.022, 0.245);
-  const studGeo = new THREE.CylinderGeometry(0.01, 0.008, 0.014, 6);
-
-  const shoulderCapGeo = new THREE.SphereGeometry(0.08, 10, 8);
-  const sleeveGeo = new THREE.CylinderGeometry(0.07, 0.062, 0.24, 12);
-  const forearmGeo = new THREE.CylinderGeometry(0.056, 0.044, 0.23, 10);
-  const wristTapeGeo = new THREE.CylinderGeometry(0.048, 0.046, 0.045, 10);
-  const handGeo = new THREE.SphereGeometry(0.048, 10, 8);
-  const gkGloveGeo = new THREE.BoxGeometry(0.078, 0.095, 0.065);
-
-  const all: THREE.BufferGeometry[] = [
-    shadowGeo,
-    ringGeo,
-    innerRingGeo,
-    chevronGeo,
-    pelvisGeo,
-    shortsLegGeo,
-    torsoGeo,
-    collarGeo,
-    neckGeo,
-    headGeo,
-    earGeo,
-    hairCapGeo,
-    hairTopGeo,
-    hairPuffGeo,
-    headbandGeo,
-    thighGeo,
-    shinGeo,
-    sockCuffGeo,
-    bootUpperGeo,
-    bootToeGeo,
-    bootSoleGeo,
-    studGeo,
-    shoulderCapGeo,
-    sleeveGeo,
-    forearmGeo,
-    wristTapeGeo,
-    handGeo,
-    gkGloveGeo,
-  ];
-
-  return {
-    shadowGeo,
-    ringGeo,
-    innerRingGeo,
-    chevronGeo,
-    pelvisGeo,
-    shortsLegGeo,
-    torsoGeo,
-    collarGeo,
-    neckGeo,
-    headGeo,
-    earGeo,
-    hairCapGeo,
-    hairTopGeo,
-    hairPuffGeo,
-    headbandGeo,
-    thighGeo,
-    shinGeo,
-    sockCuffGeo,
-    bootUpperGeo,
-    bootToeGeo,
-    bootSoleGeo,
-    studGeo,
-    shoulderCapGeo,
-    sleeveGeo,
-    forearmGeo,
-    wristTapeGeo,
-    handGeo,
-    gkGloveGeo,
-    dispose: () => {
-      for (const g of all) g.dispose();
-    },
-  };
-}
-
-export function createPlayerRig(
-  player: PlayerSimData,
-  shared: SharedPlayerGeometries,
-): PlayerVisualRig {
-  const disposables: Array<{ dispose: () => void }> = [];
-  const root = new THREE.Group();
-  const bodyPivot = new THREE.Group();
-  root.add(bodyPivot);
-
-  const teamCfg = TEAMS[player.team];
-  const isGK = player.role === 'GK';
-  const jerseyHex = isGK ? teamCfg.gkColor : teamCfg.primaryColor;
-  const accentHex = isGK ? '#0f172a' : teamCfg.secondaryColor;
-
-  const seed = player.shirtNumber + (player.team === 'away' ? 3 : 0);
-  const skinColor = SKIN_TONES[seed % SKIN_TONES.length];
-  const hairColor = HAIR_COLORS[(player.shirtNumber * 2 + (player.team === 'away' ? 1 : 0)) % HAIR_COLORS.length];
-  const bootColor = isGK ? 0xf8fafc : BOOT_COLORS[seed % BOOT_COLORS.length];
-  const hairStyle = seed % 4;
-  const hasBeard = seed % 3 === 1;
-  const hasWristTape = !isGK && seed % 2 === 0;
-
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: skinColor,
-    roughness: 0.62,
-    metalness: 0.02,
-  });
-  const faceTex = createFaceTexture(skinColor, hairColor, hasBeard);
-  const faceMat = new THREE.MeshStandardMaterial({
-    map: faceTex,
-    roughness: 0.6,
-    metalness: 0.02,
-  });
-  const hairMat = new THREE.MeshStandardMaterial({
-    color: hairColor,
-    roughness: 0.86,
-    metalness: 0.04,
-  });
-  const jerseyTex = createJerseyTexture(
-    jerseyHex,
-    accentHex,
-    player.shirtNumber,
-    player.name,
-    player.team === 'away',
-  );
-  const jerseyMat = new THREE.MeshPhysicalMaterial({
-    map: jerseyTex,
-    roughness: 0.72,
-    metalness: 0.04,
-    sheen: 0.38,
-    sheenRoughness: 0.68,
-    sheenColor: new THREE.Color(0xffffff),
-  });
-  const collarMat = new THREE.MeshStandardMaterial({
-    color: accentHex,
-    roughness: 0.55,
-    metalness: 0.05,
-  });
-  const shortsMat = new THREE.MeshStandardMaterial({
-    color: teamCfg.shortsColor,
-    roughness: 0.76,
-    metalness: 0.04,
-  });
-  const sockMat = new THREE.MeshStandardMaterial({
-    color: jerseyHex,
-    roughness: 0.7,
-    metalness: 0.04,
-  });
-  const sockBandMat = new THREE.MeshStandardMaterial({
-    color: accentHex,
-    roughness: 0.62,
-    metalness: 0.05,
-  });
-  const bootMat = new THREE.MeshStandardMaterial({
-    color: bootColor,
-    roughness: 0.24,
-    metalness: 0.18,
-  });
-  const soleMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    roughness: 0.35,
-    metalness: 0.3,
-  });
-  const tapeMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
-    roughness: 0.82,
-    metalness: 0.02,
-  });
-  const gloveMat = new THREE.MeshStandardMaterial({
-    color: isGK ? 0xf8fafc : skinColor,
-    roughness: 0.42,
-    metalness: 0.05,
-  });
-
-  disposables.push(
-    skinMat,
-    faceTex,
-    faceMat,
-    hairMat,
-    jerseyTex,
-    jerseyMat,
-    collarMat,
-    shortsMat,
-    sockMat,
-    sockBandMat,
-    bootMat,
-    soleMat,
-    tapeMat,
-    gloveMat,
-  );
-
-  // 1. Soft Contact Shadow
   const shadowTex = createContactShadowTexture();
   const shadowMat = new THREE.MeshBasicMaterial({
     map: shadowTex,
     transparent: true,
-    opacity: 0.5,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  const contactShadow = new THREE.Mesh(shared.shadowGeo, shadowMat);
-  contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.y = 0.015;
-  root.add(contactShadow);
-  disposables.push(shadowTex, shadowMat);
-
-  // 2. EA FC-Style Dual-Ring Selection Cursor + Facing Chevron
-  const selectionGroup = new THREE.Group();
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0xfacc15,
     side: THREE.DoubleSide,
     transparent: true,
     opacity: 0.92,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
   });
   const innerRingMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
+    color: 0xfef08a,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.45,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
   });
-  const selectionRing = new THREE.Mesh(shared.ringGeo, ringMat);
-  selectionRing.rotation.x = -Math.PI / 2;
-  selectionRing.position.y = 0.024;
+  const chevronMat = new THREE.MeshBasicMaterial({
+    color: 0xfacc15,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+  });
 
-  const innerRing = new THREE.Mesh(shared.innerRingGeo, innerRingMat);
-  innerRing.rotation.x = -Math.PI / 2;
-  innerRing.position.y = 0.024;
+  return {
+    shadowGeo,
+    ringGeo,
+    innerRingGeo,
+    chevronGeo,
+    shadowMat,
+    ringMat,
+    innerRingMat,
+    chevronMat,
+    dispose: () => {
+      shadowGeo.dispose();
+      ringGeo.dispose();
+      innerRingGeo.dispose();
+      chevronGeo.dispose();
+      shadowTex.dispose();
+      shadowMat.dispose();
+      ringMat.dispose();
+      innerRingMat.dispose();
+      chevronMat.dispose();
+    },
+  };
+}
 
-  const chevron = new THREE.Mesh(shared.chevronGeo, ringMat);
-  chevron.rotation.x = -Math.PI / 2;
-  chevron.position.y = 0.025;
+export class PlayerMaterialLibrary {
+  private standardCache = new Map<string, THREE.MeshStandardMaterial>();
+  private textureCache = new Map<string, THREE.CanvasTexture>();
 
-  selectionGroup.add(selectionRing, innerRing, chevron);
+  public getStandardMaterial(
+    key: string,
+    color: number | string,
+    roughness: number,
+    metalness: number,
+  ): THREE.MeshStandardMaterial {
+    const existing = this.standardCache.get(key);
+    if (existing) return existing;
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      roughness,
+      metalness,
+      envMapIntensity: 0.55,
+    });
+    this.standardCache.set(key, mat);
+    return mat;
+  }
+
+  public getFaceMaterial(skinHex: number, hairHex: number, hasBeard: boolean): THREE.MeshStandardMaterial {
+    const key = `face_${skinHex}_${hairHex}_${hasBeard ? 1 : 0}`;
+    const existing = this.standardCache.get(key);
+    if (existing) return existing;
+
+    const tex = createFaceTexture(skinHex, hairHex, hasBeard);
+    this.textureCache.set(key, tex);
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex,
+      roughness: 0.62,
+      metalness: 0.02,
+      envMapIntensity: 0.45,
+    });
+    this.standardCache.set(key, mat);
+    return mat;
+  }
+
+  public dispose(): void {
+    for (const tex of this.textureCache.values()) tex.dispose();
+    this.textureCache.clear();
+    for (const mat of this.standardCache.values()) mat.dispose();
+    this.standardCache.clear();
+  }
+}
+
+function getSlotForPlayer(player: PlayerSimData): ModelSlotKey {
+  if (player.team === 'home') {
+    return player.role === 'GK' ? 'homeGoalkeeper' : 'homeOutfield';
+  }
+  return player.role === 'GK' ? 'awayGoalkeeper' : 'awayOutfield';
+}
+
+function getPlayerAppearanceColors(player: PlayerSimData) {
+  const teamInfo = TEAMS[player.team];
+  const isAway = player.team === 'away';
+  const isGK = player.role === 'GK';
+  const jerseyHex = isGK ? teamInfo.gkColor : teamInfo.primaryColor;
+  const secondaryHex = isGK ? '#0f172a' : teamInfo.secondaryColor;
+  const seed = player.shirtNumber + (isAway ? 3 : 0);
+  const skinHex = SKIN_TONES[seed % SKIN_TONES.length];
+  const hairHex = HAIR_COLORS[(seed * 2) % HAIR_COLORS.length];
+  const bootHex = BOOT_COLORS[seed % BOOT_COLORS.length];
+  const hasBeard = seed % 2 === 1;
+  return { teamInfo, isAway, isGK, jerseyHex, secondaryHex, skinHex, hairHex, bootHex, hasBeard };
+}
+
+export function createPlayerRig(
+  player: PlayerSimData,
+  assetManager: FootballAssetManager,
+  sharedOverlay: SharedOverlayGeometries,
+  materialLib: PlayerMaterialLibrary,
+): PlayerVisualRig {
+  const root = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  const divePivot = new THREE.Group();
+  bodyPivot.add(divePivot);
+  root.add(bodyPivot);
+
+  // Ground Contact Shadow
+  const shadow = new THREE.Mesh(sharedOverlay.shadowGeo, sharedOverlay.shadowMat);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.014;
+  root.add(shadow);
+
+  // Tactical Selection Indicator (Dual Ring + Forward Facing Chevron)
+  const selectionGroup = new THREE.Group();
   selectionGroup.visible = false;
+  const selectionRing = new THREE.Mesh(sharedOverlay.ringGeo, sharedOverlay.ringMat);
+  selectionRing.rotation.x = -Math.PI / 2;
+  selectionRing.position.y = 0.022;
+  const innerRing = new THREE.Mesh(sharedOverlay.innerRingGeo, sharedOverlay.innerRingMat);
+  innerRing.rotation.x = -Math.PI / 2;
+  innerRing.position.y = 0.021;
+  const chevron = new THREE.Mesh(sharedOverlay.chevronGeo, sharedOverlay.chevronMat);
+  chevron.rotation.x = -Math.PI / 2;
+  chevron.position.y = 0.023;
+  selectionGroup.add(selectionRing, innerRing, chevron);
   root.add(selectionGroup);
-  disposables.push(ringMat, innerRingMat);
 
-  // 3. Pelvis / Shorts Waist (centered around y = 0.91)
-  const pelvis = new THREE.Mesh(shared.pelvisGeo, shortsMat);
-  pelvis.position.y = 0.91;
-  pelvis.castShadow = true;
-  bodyPivot.add(pelvis);
+  const colors = getPlayerAppearanceColors(player);
+  const slot = getSlotForPlayer(player);
+  const cloned = assetManager.cloneForPlayer(slot);
 
-  // 4. Sculpted Torso, Collar Trim & Neck (y = 0.94 .. 1.56)
-  const torso = new THREE.Mesh(shared.torsoGeo, jerseyMat);
-  torso.position.y = 0.94;
-  torso.castShadow = true;
-  bodyPivot.add(torso);
+  let mixer: THREE.AnimationMixer | null = null;
+  const actions: Partial<Record<AnimationStateKey, THREE.AnimationAction>> = {};
+  let jerseyMat: THREE.MeshStandardMaterial | null = null;
+  let jerseyTex: THREE.CanvasTexture | null = null;
 
-  const collar = new THREE.Mesh(shared.collarGeo, collarMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 1.50;
-  bodyPivot.add(collar);
+  if (cloned) {
+    divePivot.add(cloned.modelRoot);
 
-  const neck = new THREE.Mesh(shared.neckGeo, skinMat);
-  neck.position.y = 1.52;
-  neck.castShadow = true;
-  bodyPivot.add(neck);
+    jerseyTex = createJerseyTexture(
+      colors.jerseyHex,
+      colors.secondaryHex,
+      player.shirtNumber,
+      player.name,
+      colors.isAway,
+    );
+    jerseyMat = new THREE.MeshStandardMaterial({
+      map: jerseyTex,
+      roughness: 0.65,
+      metalness: 0.04,
+      envMapIntensity: 0.55,
+    });
 
-  // 5. Head Pivot (Face Texture, Ears, 4 Distinct 3D Hairstyles)
-  const headPivot = new THREE.Group();
-  headPivot.position.set(0, 1.55, 0);
-  bodyPivot.add(headPivot);
+    const shortsMat = materialLib.getStandardMaterial(
+      `shorts_${colors.teamInfo.shortsColor}`,
+      colors.teamInfo.shortsColor,
+      0.68,
+      0.04,
+    );
+    const socksMat = materialLib.getStandardMaterial(
+      `socks_${colors.jerseyHex}`,
+      colors.jerseyHex,
+      0.72,
+      0.02,
+    );
+    const bootsMat = materialLib.getStandardMaterial(
+      `boots_${colors.bootHex}`,
+      colors.bootHex,
+      0.34,
+      0.14,
+    );
+    const skinMat = materialLib.getStandardMaterial(
+      `skin_${colors.skinHex}`,
+      colors.skinHex,
+      0.62,
+      0.02,
+    );
+    const faceMat = materialLib.getFaceMaterial(colors.skinHex, colors.hairHex, colors.hasBeard);
+    const hairMat = materialLib.getStandardMaterial(
+      `hair_${colors.hairHex}`,
+      colors.hairHex,
+      0.78,
+      0.05,
+    );
+    const gloveMat = materialLib.getStandardMaterial(
+      `glove_${colors.isAway ? 'away' : 'home'}`,
+      colors.isAway ? 0x0f172a : 0xf8fafc,
+      0.42,
+      0.05,
+    );
 
-  const head = new THREE.Mesh(shared.headGeo, faceMat);
-  head.position.y = 0.125;
-  head.castShadow = true;
-  headPivot.add(head);
+    const resolveMat = (matName: string): { mat: THREE.Material | null; hideMesh?: boolean } => {
+      const lower = matName.toLowerCase();
+      if (lower.includes('jersey') || lower.includes('shirt') || lower.includes('torso')) {
+        return { mat: jerseyMat };
+      }
+      if (lower.includes('short')) return { mat: shortsMat };
+      if (lower.includes('sock')) return { mat: socksMat };
+      if (lower.includes('boot') || lower.includes('shoe') || lower.includes('cleat')) return { mat: bootsMat };
+      if (lower.includes('face') || lower.includes('head')) return { mat: faceMat };
+      if (lower.includes('hair')) return { mat: hairMat };
+      if (lower.includes('glove')) {
+        return colors.isGK ? { mat: gloveMat } : { mat: null, hideMesh: true };
+      }
+      if (lower.includes('skin') || lower.includes('body')) return { mat: skinMat };
+      return { mat: null };
+    };
 
-  for (const xSide of [-1, 1]) {
-    const ear = new THREE.Mesh(shared.earGeo, skinMat);
-    ear.scale.set(0.55, 1.0, 0.78);
-    ear.position.set(xSide * 0.132, 0.12, -0.005);
-    headPivot.add(ear);
-  }
-
-  // Hairstyle variations
-  const hairCap = new THREE.Mesh(shared.hairCapGeo, hairMat);
-  hairCap.position.set(0, 0.132, -0.012);
-  hairCap.rotation.x = -0.22;
-  headPivot.add(hairCap);
-
-  if (hairStyle === 1) {
-    // Textured swept quiff / undercut
-    const quiff = new THREE.Mesh(shared.hairTopGeo, hairMat);
-    quiff.position.set(0, 0.255, 0.02);
-    quiff.rotation.x = -0.18;
-    headPivot.add(quiff);
-  } else if (hairStyle === 2) {
-    // Curly / textured afro crown
-    const offsets: Array<[number, number, number]> = [
-      [0, 0.26, 0],
-      [-0.07, 0.235, 0.02],
-      [0.07, 0.235, 0.02],
-      [0, 0.23, -0.07],
-    ];
-    for (const [hx, hy, hz] of offsets) {
-      const puff = new THREE.Mesh(shared.hairPuffGeo, hairMat);
-      puff.position.set(hx, hy, hz);
-      headPivot.add(puff);
-    }
-  } else if (hairStyle === 3) {
-    // Swept back + athletic headband
-    const band = new THREE.Mesh(shared.headbandGeo, collarMat);
-    band.rotation.x = Math.PI / 2 - 0.14;
-    band.position.set(0, 0.185, 0);
-    headPivot.add(band);
-
-    const backFlow = new THREE.Mesh(shared.hairTopGeo, hairMat);
-    backFlow.scale.set(0.95, 1.15, 0.9);
-    backFlow.position.set(0, 0.215, -0.055);
-    backFlow.rotation.x = 0.28;
-    headPivot.add(backFlow);
-  }
-
-  // 6. Articulated Legs (Hip -> Shorts Leg -> Thigh -> Knee Pivot -> Calf/Sock -> Studded Boot)
-  const buildLeg = (xOffset: number) => {
-    const hipPivot = new THREE.Group();
-    hipPivot.position.set(xOffset, 0.88, 0);
-
-    const shortsSleeve = new THREE.Mesh(shared.shortsLegGeo, shortsMat);
-    shortsSleeve.position.y = -0.10;
-    shortsSleeve.castShadow = true;
-
-    const thigh = new THREE.Mesh(shared.thighGeo, skinMat);
-    thigh.position.y = -0.20;
-    thigh.castShadow = true;
-
-    const kneePivot = new THREE.Group();
-    kneePivot.position.set(0, -0.40, 0);
-
-    const shin = new THREE.Mesh(shared.shinGeo, sockMat);
-    shin.position.y = -0.195;
-    shin.castShadow = true;
-
-    const sockCuff = new THREE.Mesh(shared.sockCuffGeo, sockBandMat);
-    sockCuff.position.y = -0.035;
-
-    // Multi-part football boot seated flush at y = -0.48 (world y = 0.88 - 0.40 - 0.48 = 0.00)
-    const bootUpper = new THREE.Mesh(shared.bootUpperGeo, bootMat);
-    bootUpper.position.set(0, -0.425, 0.025);
-    bootUpper.castShadow = true;
-
-    const bootToe = new THREE.Mesh(shared.bootToeGeo, bootMat);
-    bootToe.scale.set(1.0, 0.72, 1.2);
-    bootToe.position.set(0, -0.436, 0.115);
-    bootToe.castShadow = true;
-
-    const bootSole = new THREE.Mesh(shared.bootSoleGeo, soleMat);
-    bootSole.position.set(0, -0.468, 0.045);
-
-    for (const sz of [-0.04, 0.11]) {
-      for (const sx of [-0.032, 0.032]) {
-        const stud = new THREE.Mesh(shared.studGeo, soleMat);
-        stud.position.set(sx, -0.478, sz);
-        kneePivot.add(stud);
+    for (const sm of cloned.skinnedMeshes) {
+      if (Array.isArray(sm.material)) {
+        sm.material = sm.material.map((orig) => {
+          const resolved = resolveMat(orig?.name || '');
+          return resolved.mat ?? orig;
+        });
+      } else {
+        const resolved = resolveMat(sm.material?.name || '');
+        if (resolved.hideMesh) {
+          sm.visible = false;
+        } else if (resolved.mat) {
+          sm.material = resolved.mat;
+        }
       }
     }
 
-    kneePivot.add(shin, sockCuff, bootUpper, bootToe, bootSole);
-    hipPivot.add(shortsSleeve, thigh, kneePivot);
-    bodyPivot.add(hipPivot);
-
-    return { hipPivot, kneePivot };
-  };
-
-  const leftLeg = buildLeg(-0.112);
-  const rightLeg = buildLeg(0.112);
-
-  // 7. Articulated Arms (Shoulder -> Sleeve -> Elbow Pivot -> Forearm -> Wrist Tape -> Hand/GK Glove)
-  const buildArm = (xOffset: number) => {
-    const shoulderPivot = new THREE.Group();
-    shoulderPivot.position.set(xOffset, 1.43, 0);
-
-    const shoulderCap = new THREE.Mesh(shared.shoulderCapGeo, jerseyMat);
-    shoulderCap.castShadow = true;
-
-    const sleeve = new THREE.Mesh(shared.sleeveGeo, jerseyMat);
-    sleeve.position.y = -0.12;
-    sleeve.castShadow = true;
-
-    const elbowPivot = new THREE.Group();
-    elbowPivot.position.set(0, -0.24, 0);
-
-    const forearm = new THREE.Mesh(shared.forearmGeo, skinMat);
-    forearm.position.y = -0.115;
-    forearm.castShadow = true;
-
-    if (hasWristTape) {
-      const tape = new THREE.Mesh(shared.wristTapeGeo, tapeMat);
-      tape.position.y = -0.21;
-      elbowPivot.add(tape);
+    // Bind AnimationMixer and initialize all 11 skeletal AnimationActions
+    mixer = new THREE.AnimationMixer(cloned.rigScene);
+    const continuousStates: AnimationStateKey[] = [
+      'Idle',
+      'Walk',
+      'Run',
+      'Sprint',
+      'Turn',
+      'Goal_Celebration',
+    ];
+    for (const key of continuousStates) {
+      const clip = cloned.clips[key];
+      if (clip) {
+        const act = mixer.clipAction(clip);
+        act.setLoop(THREE.LoopRepeat, Infinity);
+        act.enabled = true;
+        act.setEffectiveWeight(key === 'Idle' ? 1 : 0);
+        act.play();
+        actions[key] = act;
+      }
     }
 
-    if (isGK) {
-      const glove = new THREE.Mesh(shared.gkGloveGeo, gloveMat);
-      glove.position.set(0, -0.26, 0.01);
-      glove.castShadow = true;
-      elbowPivot.add(glove);
-    } else {
-      const hand = new THREE.Mesh(shared.handGeo, gloveMat);
-      hand.scale.set(0.82, 1.15, 0.72);
-      hand.position.set(0, -0.255, 0.008);
-      elbowPivot.add(hand);
+    const oneShotStates: AnimationStateKey[] = ['Shoot', 'Pass', 'Tackle', 'Jump', 'GK_Dive'];
+    for (const key of oneShotStates) {
+      const clip = cloned.clips[key];
+      if (clip) {
+        const act = mixer.clipAction(clip);
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = false;
+        act.enabled = true;
+        act.setEffectiveWeight(0);
+        actions[key] = act;
+      }
     }
+  }
 
-    elbowPivot.add(forearm);
-    shoulderPivot.add(shoulderCap, sleeve, elbowPivot);
-    bodyPivot.add(shoulderPivot);
+  root.position.set(player.x, 0, player.z);
+  bodyPivot.rotation.y = player.facing;
 
-    return { shoulderPivot, elbowPivot };
-  };
-
-  const leftArm = buildArm(-0.265);
-  const rightArm = buildArm(0.265);
-
-  return {
+  const rig: PlayerVisualRig = {
     root,
     bodyPivot,
-    headPivot,
-    leftHipPivot: leftLeg.hipPivot,
-    rightHipPivot: rightLeg.hipPivot,
-    leftKneePivot: leftLeg.kneePivot,
-    rightKneePivot: rightLeg.kneePivot,
-    leftShoulderPivot: leftArm.shoulderPivot,
-    rightShoulderPivot: rightArm.shoulderPivot,
-    leftElbowPivot: leftArm.elbowPivot,
-    rightElbowPivot: rightArm.elbowPivot,
+    divePivot,
     selectionGroup,
     selectionRing,
+    model: cloned,
+    mixer,
+    actions,
+    jerseyMat,
+    jerseyTex,
     prevFacing: player.facing,
+    prevKickTimer: 0,
+    prevTackleCooldown: 0,
+    jumpCooldown: 0,
+    diveCooldown: 0,
+    diveTilt: 1,
+    activeOneShot: null,
+    oneShotRemaining: 0,
     smoothedTurnBank: 0,
+    locoWeights: {
+      Idle: 1,
+      Walk: 0,
+      Run: 0,
+      Sprint: 0,
+      Turn: 0,
+      Goal_Celebration: 0,
+    },
+    updateJerseyAppearance: (updatedPlayer: PlayerSimData) => {
+      if (!rig.jerseyMat) return;
+      const updatedColors = getPlayerAppearanceColors(updatedPlayer);
+      const nextTex = createJerseyTexture(
+        updatedColors.jerseyHex,
+        updatedColors.secondaryHex,
+        updatedPlayer.shirtNumber,
+        updatedPlayer.name,
+        updatedColors.isAway,
+      );
+      const oldTex = rig.jerseyTex;
+      rig.jerseyTex = nextTex;
+      rig.jerseyMat.map = nextTex;
+      rig.jerseyMat.needsUpdate = true;
+      oldTex?.dispose();
+    },
     dispose: () => {
-      for (const d of disposables) d.dispose();
+      if (rig.mixer && rig.model) {
+        rig.mixer.stopAllAction();
+        rig.mixer.uncacheRoot(rig.model.rigScene);
+      }
+      rig.jerseyTex?.dispose();
+      rig.jerseyMat?.dispose();
     },
   };
+
+  return rig;
+}
+
+function triggerOneShot(
+  rig: PlayerVisualRig,
+  key: AnimationStateKey,
+  durationFallback: number,
+  fadeInTime = 0.06,
+): void {
+  const action = rig.actions[key];
+  if (!action) return;
+
+  if (rig.activeOneShot && rig.activeOneShot !== key) {
+    rig.actions[rig.activeOneShot]?.fadeOut(0.10);
+  }
+
+  action.enabled = true;
+  action.reset();
+  action.setEffectiveTimeScale(1);
+  action.setEffectiveWeight(1);
+  action.fadeIn(fadeInTime);
+  action.play();
+
+  rig.activeOneShot = key;
+  rig.oneShotRemaining = action.getClip().duration || durationFallback;
 }
 
 export function updatePlayerRigVisual(
   rig: PlayerVisualRig,
   player: PlayerSimData,
-  isControlled: boolean,
-  timeNow: number,
-  isGoalCelebration = false,
-  celebratingTeam: 'home' | 'away' | null = null,
+  state: PlayerVisualStateInput,
 ): void {
+  const dt = Math.max(0.001, state.dt);
+
+  // Sync strictly with simulation world position & facing
   rig.root.position.set(player.x, 0, player.z);
   rig.bodyPivot.rotation.y = player.facing;
 
-  // Turning angular velocity banking into sharp cuts
+  // Turning angular velocity & subtle banking lean
   let faceDelta = player.facing - rig.prevFacing;
   while (faceDelta > Math.PI) faceDelta -= Math.PI * 2;
   while (faceDelta < -Math.PI) faceDelta += Math.PI * 2;
   rig.prevFacing = player.facing;
-  const targetBank = Math.max(-0.24, Math.min(0.24, -faceDelta * 1.8));
-  rig.smoothedTurnBank += (targetBank - rig.smoothedTurnBank) * 0.22;
-  rig.bodyPivot.rotation.z = rig.smoothedTurnBank;
-  rig.headPivot.rotation.y = -rig.smoothedTurnBank * 0.9;
 
-  // Selection cursor (ring + facing directional chevron)
-  rig.selectionGroup.visible = isControlled;
-  if (isControlled) {
+  const turnRate = Math.abs(faceDelta) / dt;
+  const targetBank = Math.max(-0.22, Math.min(0.22, -faceDelta * 1.6));
+  rig.smoothedTurnBank += (targetBank - rig.smoothedTurnBank) * (1 - Math.exp(-14 * dt));
+  rig.bodyPivot.rotation.z = rig.smoothedTurnBank;
+
+  // Selection ring & facing chevron
+  rig.selectionGroup.visible = state.isControlled;
+  if (state.isControlled) {
     rig.selectionGroup.rotation.y = player.facing;
-    const scalePulse = 1 + Math.sin(timeNow * 4.5) * 0.045;
+    const scalePulse = 1 + Math.sin(state.timeNow * 4.5) * 0.045;
     rig.selectionRing.scale.set(scalePulse, scalePulse, 1);
   }
 
+  if (!rig.mixer) return;
+
+  if (rig.jumpCooldown > 0) rig.jumpCooldown = Math.max(0, rig.jumpCooldown - dt);
+  if (rig.diveCooldown > 0) rig.diveCooldown = Math.max(0, rig.diveCooldown - dt);
+
   const speed = Math.hypot(player.vx, player.vz);
-  const speedNorm = Math.min(1, speed / 9.5);
-  const isSprinting = speed > 7.8;
+  const distToBall = Math.hypot(state.ballX - player.x, state.ballZ - player.z);
 
-  // 1. Goal Celebration Animation
-  if (isGoalCelebration && celebratingTeam === player.team) {
-    const phase = timeNow * 7.5 + player.shirtNumber;
-    const hop = Math.abs(Math.sin(phase)) * 0.16;
-    rig.bodyPivot.position.y = hop;
-    rig.bodyPivot.rotation.x = -0.06;
-    rig.leftShoulderPivot.rotation.x = -2.35 + Math.sin(phase * 1.3) * 0.25;
-    rig.rightShoulderPivot.rotation.x = -2.35 - Math.sin(phase * 1.3) * 0.25;
-    rig.leftShoulderPivot.rotation.z = -0.35;
-    rig.rightShoulderPivot.rotation.z = 0.35;
-    rig.leftElbowPivot.rotation.x = -0.35;
-    rig.rightElbowPivot.rotation.x = -0.35;
-    rig.leftHipPivot.rotation.x = Math.sin(phase) * 0.25;
-    rig.rightHipPivot.rotation.x = -Math.sin(phase) * 0.25;
-    rig.leftKneePivot.rotation.x = 0.25;
-    rig.rightKneePivot.rotation.x = 0.25;
-    return;
+  // 1. Trigger One-Shot Football Action Animations (Shoot, Pass, Tackle, Jump, GK_Dive)
+  const kickJustStarted = player.kickTimer > 0 && player.kickTimer > rig.prevKickTimer + 0.05;
+  rig.prevKickTimer = player.kickTimer;
+
+  const tackleJustStarted =
+    player.tackleCooldown > 1.72 && rig.prevTackleCooldown <= 1.72;
+  rig.prevTackleCooldown = player.tackleCooldown;
+
+  if (state.isGoalCelebration && state.celebratingTeam === player.team) {
+    if (rig.activeOneShot) {
+      rig.actions[rig.activeOneShot]?.fadeOut(0.15);
+      rig.activeOneShot = null;
+      rig.oneShotRemaining = 0;
+    }
+  } else if (kickJustStarted) {
+    const isShoot = state.kickKind === 'shoot' || (state.kickKind == null && player.kickTimer >= 0.255);
+    triggerOneShot(rig, isShoot ? 'Shoot' : 'Pass', isShoot ? 0.55 : 0.42, 0.05);
+  } else if (tackleJustStarted) {
+    triggerOneShot(rig, 'Tackle', 0.60, 0.05);
+  } else if (
+    player.role === 'GK' &&
+    rig.diveCooldown <= 0 &&
+    !rig.activeOneShot &&
+    ((player.team === 'home' && state.ballVx < -6.2 && state.ballX < -10) ||
+      (player.team === 'away' && state.ballVx > 6.2 && state.ballX > 10)) &&
+    distToBall < 6.8 &&
+    Math.abs(state.ballZ - player.z) > 0.65
+  ) {
+    // Bank toward the side of the incoming shot relative to GK facing
+    const relX = state.ballX - player.x;
+    const relZ = state.ballZ - player.z;
+    const localSide = relX * Math.cos(player.facing) - relZ * Math.sin(player.facing);
+    rig.diveTilt = localSide >= 0 ? -1 : 1;
+    rig.diveCooldown = 1.3;
+    triggerOneShot(rig, 'GK_Dive', 0.72, 0.04);
+  } else if (
+    player.role !== 'GK' &&
+    rig.jumpCooldown <= 0 &&
+    !rig.activeOneShot &&
+    distToBall < 1.85 &&
+    state.ballY > 1.18 &&
+    state.ballY < 2.45
+  ) {
+    rig.jumpCooldown = 1.15;
+    triggerOneShot(rig, 'Jump', 0.65, 0.06);
   }
 
-  // 2. Two-Phase Athletic Kick / Shot Animation
-  if (player.kickTimer > 0) {
-    const p = 1 - Math.min(1, player.kickTimer / 0.28);
-    // Wind up (0..0.3) -> explosive strike & follow-through (0.3..1.0)
-    const swing = p < 0.28 ? -(p / 0.28) * 0.65 : Math.sin(((p - 0.28) / 0.72) * Math.PI) * 1.45;
-    rig.rightHipPivot.rotation.x = -swing;
-    rig.rightKneePivot.rotation.x = p < 0.35 ? 0.95 : Math.max(0.05, (1 - p) * 0.7);
-    rig.leftHipPivot.rotation.x = 0.25;
-    rig.leftKneePivot.rotation.x = 0.28;
-
-    rig.leftShoulderPivot.rotation.x = -swing * 0.55;
-    rig.rightShoulderPivot.rotation.x = swing * 0.45;
-    rig.leftShoulderPivot.rotation.z = -0.24;
-    rig.rightShoulderPivot.rotation.z = 0.24;
-    rig.leftElbowPivot.rotation.x = -0.75;
-    rig.rightElbowPivot.rotation.x = -0.55;
-    rig.bodyPivot.position.y = 0.03;
-    rig.bodyPivot.rotation.x = p > 0.35 ? -0.06 : 0.1;
-    return;
+  // Track active one-shot countdown & fade-out tail
+  let oneShotBlend = 0;
+  if (rig.activeOneShot) {
+    rig.oneShotRemaining -= dt;
+    if (rig.oneShotRemaining <= 0.14 && rig.oneShotRemaining > 0) {
+      rig.actions[rig.activeOneShot]?.fadeOut(0.14);
+    }
+    if (rig.oneShotRemaining <= 0) {
+      rig.activeOneShot = null;
+      rig.oneShotRemaining = 0;
+    } else {
+      oneShotBlend = Math.min(1, rig.oneShotRemaining / 0.14);
+    }
   }
 
-  // 3. Challenge / Tackle Lunge Animation (right after user tackle contact)
-  if (player.tackleCooldown > 1.68) {
-    rig.bodyPivot.position.y = -0.08;
-    rig.bodyPivot.rotation.x = 0.26;
-    rig.rightHipPivot.rotation.x = -0.85;
-    rig.rightKneePivot.rotation.x = 0.45;
-    rig.leftHipPivot.rotation.x = 0.55;
-    rig.leftKneePivot.rotation.x = 0.65;
-    rig.leftShoulderPivot.rotation.z = -0.55;
-    rig.rightShoulderPivot.rotation.z = 0.55;
-    rig.leftElbowPivot.rotation.x = -0.6;
-    rig.rightElbowPivot.rotation.x = -0.6;
-    return;
-  }
+  // Subtle dive orientation alignment during GK_Dive
+  rig.divePivot.rotation.z =
+    rig.activeOneShot === 'GK_Dive'
+      ? (rig.diveTilt < 0 ? 0.18 : -0.18) * oneShotBlend
+      : rig.divePivot.rotation.z * Math.exp(-12 * dt);
 
-  // 4. Jogging / Sprinting Stride with Anatomical Knee & Elbow Flex
-  if (speed > 0.25) {
-    const g = player.gaitPhase;
-    const strideAmp = (isSprinting ? 0.88 : 0.62) * speedNorm + 0.12;
-    const leftSwing = Math.sin(g) * strideAmp;
-    const rightSwing = -leftSwing;
+  // 2. Compute Target Locomotion & Celebration Blend Weights
+  let targetIdle = 0;
+  let targetWalk = 0;
+  let targetRun = 0;
+  let targetSprint = 0;
+  let targetTurn = 0;
+  let targetCelebrate = 0;
 
-    rig.leftHipPivot.rotation.x = leftSwing;
-    rig.rightHipPivot.rotation.x = rightSwing;
-
-    // Knee bends naturally on recovery backswing & drive
-    rig.leftKneePivot.rotation.x = Math.max(0.08, (Math.sin(g - 0.8) * 0.5 + 0.5) * 1.05 * speedNorm);
-    rig.rightKneePivot.rotation.x = Math.max(0.08, (Math.sin(g + Math.PI - 0.8) * 0.5 + 0.5) * 1.05 * speedNorm);
-
-    // Opposite arm pump with bent elbows
-    rig.leftShoulderPivot.rotation.x = rightSwing * 0.92;
-    rig.rightShoulderPivot.rotation.x = leftSwing * 0.92;
-    rig.leftShoulderPivot.rotation.z = -0.14;
-    rig.rightShoulderPivot.rotation.z = 0.14;
-    const elbowBend = -(0.65 + 0.65 * speedNorm);
-    rig.leftElbowPivot.rotation.x = elbowBend;
-    rig.rightElbowPivot.rotation.x = elbowBend;
-
-    rig.bodyPivot.position.y = Math.abs(Math.cos(g)) * (isSprinting ? 0.085 : 0.05) * speedNorm;
-    rig.bodyPivot.rotation.x = (isSprinting ? 0.22 : 0.12) * speedNorm;
-    return;
-  }
-
-  // 5. Goalkeeper Ready Stance vs Outfield Idle Breathing
-  const breath = Math.sin(timeNow * 2.6 + player.shirtNumber);
-  if (player.role === 'GK') {
-    rig.bodyPivot.position.y = -0.05 + breath * 0.012;
-    rig.bodyPivot.rotation.x = 0.12;
-    rig.leftHipPivot.rotation.x = -0.22;
-    rig.rightHipPivot.rotation.x = -0.22;
-    rig.leftKneePivot.rotation.x = 0.44;
-    rig.rightKneePivot.rotation.x = 0.44;
-    rig.leftShoulderPivot.rotation.x = -0.55;
-    rig.rightShoulderPivot.rotation.x = -0.55;
-    rig.leftShoulderPivot.rotation.z = -0.38;
-    rig.rightShoulderPivot.rotation.z = 0.38;
-    rig.leftElbowPivot.rotation.x = -1.15;
-    rig.rightElbowPivot.rotation.x = -1.15;
+  if (state.isGoalCelebration && state.celebratingTeam === player.team) {
+    targetCelebrate = 1;
   } else {
-    rig.leftHipPivot.rotation.x *= 0.82;
-    rig.rightHipPivot.rotation.x *= 0.82;
-    rig.leftKneePivot.rotation.x = rig.leftKneePivot.rotation.x * 0.82 + 0.06 * 0.18;
-    rig.rightKneePivot.rotation.x = rig.rightKneePivot.rotation.x * 0.82 + 0.06 * 0.18;
-    rig.leftShoulderPivot.rotation.x *= 0.82;
-    rig.rightShoulderPivot.rotation.x *= 0.82;
-    rig.leftShoulderPivot.rotation.z = -0.1 + breath * 0.015;
-    rig.rightShoulderPivot.rotation.z = 0.1 - breath * 0.015;
-    rig.leftElbowPivot.rotation.x = rig.leftElbowPivot.rotation.x * 0.82 - 0.24 * 0.18;
-    rig.rightElbowPivot.rotation.x = rig.rightElbowPivot.rotation.x * 0.82 - 0.24 * 0.18;
-    rig.bodyPivot.position.y = breath * 0.012;
-    rig.bodyPivot.rotation.x *= 0.84;
+    if (speed <= 0.35) {
+      targetIdle = 1;
+    } else if (speed <= 3.8) {
+      const t = (speed - 0.35) / 3.45;
+      targetIdle = 1 - t;
+      targetWalk = t;
+      if (rig.actions.Walk) rig.actions.Walk.setEffectiveTimeScale(0.78 + t * 0.42);
+    } else if (speed <= 7.8) {
+      const t = (speed - 3.8) / 4.0;
+      targetWalk = 1 - t;
+      targetRun = t;
+      if (rig.actions.Run) rig.actions.Run.setEffectiveTimeScale(0.88 + t * 0.32);
+    } else {
+      const t = Math.min(1, (speed - 7.8) / 2.6);
+      targetRun = 1 - t;
+      targetSprint = t;
+      if (rig.actions.Sprint) rig.actions.Sprint.setEffectiveTimeScale(0.95 + t * 0.22);
+    }
+
+    if (speed > 1.2 && turnRate > 2.2) {
+      targetTurn = Math.min(0.62, (turnRate - 2.2) * 0.22);
+      const locoRemain = 1 - targetTurn;
+      targetIdle *= locoRemain;
+      targetWalk *= locoRemain;
+      targetRun *= locoRemain;
+      targetSprint *= locoRemain;
+    }
   }
+
+  // Damp weights smoothly and reduce base locomotion during crisp one-shot strikes/dives
+  const blendAlpha = 1 - Math.exp(-11 * dt);
+  const locoAttenuation = 1 - oneShotBlend * 0.85;
+
+  const targets: Record<keyof PlayerVisualRig['locoWeights'], number> = {
+    Idle: targetIdle * locoAttenuation,
+    Walk: targetWalk * locoAttenuation,
+    Run: targetRun * locoAttenuation,
+    Sprint: targetSprint * locoAttenuation,
+    Turn: targetTurn * locoAttenuation,
+    Goal_Celebration: targetCelebrate,
+  };
+
+  for (const key of Object.keys(targets) as Array<keyof PlayerVisualRig['locoWeights']>) {
+    rig.locoWeights[key] += (targets[key] - rig.locoWeights[key]) * blendAlpha;
+    rig.actions[key]?.setEffectiveWeight(rig.locoWeights[key]);
+  }
+
+  rig.mixer.update(dt);
 }

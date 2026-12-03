@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { FootballAssetManager } from './AssetManager';
 import {
   BallState,
   createInitialBallState,
@@ -23,9 +24,10 @@ import {
 import {
   createBallVisual,
   createPlayerRig,
-  createSharedPlayerGeometries,
+  createSharedOverlayGeometries,
+  PlayerMaterialLibrary,
   PlayerVisualRig,
-  SharedPlayerGeometries,
+  SharedOverlayGeometries,
   updatePlayerRigVisual,
 } from './PlayerModels';
 import { SoundEngine } from './SoundEngine';
@@ -110,8 +112,11 @@ export class GameSceneEngine {
   private soundEngine = new SoundEngine();
 
   private players: PlayerSimData[] = [];
-  private playerGeos: SharedPlayerGeometries;
+  private assetManager = new FootballAssetManager();
+  private overlayGeos: SharedOverlayGeometries;
+  private materialLib = new PlayerMaterialLibrary();
   private playerRigs = new Map<string, PlayerVisualRig>();
+  private lastKickKinds = new Map<string, 'pass' | 'through' | 'shoot'>();
   private ball: BallState = createInitialBallState();
   private ballVisual: ReturnType<typeof createBallVisual>;
 
@@ -319,10 +324,25 @@ export class GameSceneEngine {
     this.dustMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.dustMesh);
 
-    // Initialize Shared Geometries & 5v5 Players
-    this.playerGeos = createSharedPlayerGeometries();
-    this.initPlayers();
+    // Initialize Shared Overlays, Simulation Players, & Async GLB Skeletal Rigs
+    this.overlayGeos = createSharedOverlayGeometries();
+    this.players = createInitialPlayers(
+      this.careerProfile.playerName,
+      this.careerProfile.shirtNumber,
+    );
+    this.rebuildPlayerRigs();
     this.applyQuality(this.quality);
+
+    this.assetManager
+      .loadAll()
+      .then(() => {
+        if (!this.disposed) {
+          this.rebuildPlayerRigs();
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load GLTF player assets:', err);
+      });
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -376,21 +396,37 @@ export class GameSceneEngine {
   }
 
   private initPlayers(): void {
+    this.players = createInitialPlayers(
+      this.careerProfile.playerName,
+      this.careerProfile.shirtNumber,
+    );
+    this.rebuildPlayerRigs();
+  }
+
+  private rebuildPlayerRigs(): void {
     for (const rig of this.playerRigs.values()) {
       this.scene.remove(rig.root);
       rig.dispose();
     }
     this.playerRigs.clear();
 
-    this.players = createInitialPlayers(
-      this.careerProfile.playerName,
-      this.careerProfile.shirtNumber,
-    );
     for (const p of this.players) {
-      const rig = createPlayerRig(p, this.playerGeos);
+      const rig = createPlayerRig(p, this.assetManager, this.overlayGeos, this.materialLib);
       this.playerRigs.set(p.id, rig);
       this.scene.add(rig.root);
-      updatePlayerRigVisual(rig, p, p.id === this.matchManager.controlledPlayerId, 0);
+      updatePlayerRigVisual(rig, p, {
+        dt: 0.016,
+        timeNow: this.simTime,
+        isControlled:
+          this.matchManager.state === 'playing' && p.id === this.matchManager.controlledPlayerId,
+        isGoalCelebration: this.matchManager.state === 'goal_celebration',
+        celebratingTeam: this.matchManager.lastGoalTeam,
+        ballX: this.ball.x,
+        ballY: this.ball.y,
+        ballZ: this.ball.z,
+        ballVx: this.ball.vx,
+        ballVz: this.ball.vz,
+      });
     }
   }
 
@@ -403,20 +439,10 @@ export class GameSceneEngine {
       userPlayer.name = profile.playerName;
       userPlayer.shirtNumber = profile.shirtNumber;
       if (appearanceChanged) {
-        const oldRig = this.playerRigs.get(userPlayer.id);
-        if (oldRig) {
-          this.scene.remove(oldRig.root);
-          oldRig.dispose();
+        const rig = this.playerRigs.get(userPlayer.id);
+        if (rig) {
+          rig.updateJerseyAppearance(userPlayer);
         }
-        const newRig = createPlayerRig(userPlayer, this.playerGeos);
-        this.playerRigs.set(userPlayer.id, newRig);
-        this.scene.add(newRig.root);
-        updatePlayerRigVisual(
-          newRig,
-          userPlayer,
-          userPlayer.id === this.matchManager.controlledPlayerId,
-          this.simTime,
-        );
       }
       this.emitHudSnapshot();
     }
@@ -724,13 +750,28 @@ export class GameSceneEngine {
 
   private stepSimulation(dt: number): void {
     this.simTime += dt;
+    this.lastKickKinds.clear();
     const state = this.matchManager.state;
     this.updateCornerFlags();
 
     if (state === 'title') {
       this.cameraController.updateTitleOrbit(this.camera, dt);
       for (const p of this.players) {
-        updatePlayerRigVisual(this.playerRigs.get(p.id)!, p, false, this.simTime);
+        const rig = this.playerRigs.get(p.id);
+        if (rig) {
+          updatePlayerRigVisual(rig, p, {
+            dt,
+            timeNow: this.simTime,
+            isControlled: false,
+            isGoalCelebration: false,
+            celebratingTeam: null,
+            ballX: this.ball.x,
+            ballY: this.ball.y,
+            ballZ: this.ball.z,
+            ballVx: this.ball.vx,
+            ballVz: this.ball.vz,
+          });
+        }
       }
       this.updateBallVisual(dt);
       this.updateCrowdCheer(dt, false);
@@ -808,6 +849,7 @@ export class GameSceneEngine {
         this.careerProfile.attributes,
       );
       if (actionRes.kicked) {
+        this.lastKickKinds.set(controlled.id, actionRes.kicked);
         this.soundEngine.playKick(actionRes.power);
         this.spawnTurfDust(
           this.ball.x,
@@ -893,14 +935,19 @@ export class GameSceneEngine {
     for (const p of this.players) {
       const rig = this.playerRigs.get(p.id);
       if (rig) {
-        updatePlayerRigVisual(
-          rig,
-          p,
-          p.id === controlled.id && !isGoalCelebration,
-          this.simTime,
+        updatePlayerRigVisual(rig, p, {
+          dt,
+          timeNow: this.simTime,
+          isControlled: p.id === controlled.id && !isGoalCelebration,
           isGoalCelebration,
-          this.matchManager.lastGoalTeam,
-        );
+          celebratingTeam: this.matchManager.lastGoalTeam,
+          ballX: this.ball.x,
+          ballY: this.ball.y,
+          ballZ: this.ball.z,
+          ballVx: this.ball.vx,
+          ballVz: this.ball.vz,
+          kickKind: this.lastKickKinds.get(p.id) ?? null,
+        });
       }
     }
 
@@ -1069,7 +1116,9 @@ export class GameSceneEngine {
     this.stadium.dispose();
     this.ballVisual.dispose();
     for (const rig of this.playerRigs.values()) rig.dispose();
-    this.playerGeos.dispose();
+    this.overlayGeos.dispose();
+    this.materialLib.dispose();
+    this.assetManager.dispose();
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
     this.trailMesh.geometry.dispose();

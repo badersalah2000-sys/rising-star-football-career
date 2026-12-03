@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "defaultRig": "/models/footballer_rig.glb",
+  "optionalOverrides": {
+    "homeOutfield": null,
+    "awayOutfield": null,
+    "homeGoalkeeper": null,
+    "awayGoalkeeper": null
+  },
+  "requiredAnimations": [
+    "Idle",
+    "Walk",
+    "Run",
+    "Sprint",
+    "Turn",
+    "Shoot",
+    "Pass",
+    "Tackle",
+    "Jump",
+    "GK_Dive",
+    "Goal_Celebration"
+  ]
+}
