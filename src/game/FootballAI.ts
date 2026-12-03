@@ -193,7 +193,11 @@ export function stepFootballAI(
         b.x += nx * push;
         b.z += nz * push;
 
-        if ((a.id === controlledPlayerId || b.id === controlledPlayerId) && Math.hypot(ball.x - a.x, ball.z - a.z) < 2.2) {
+        if (
+          a.team !== b.team &&
+          (a.id === controlledPlayerId || b.id === controlledPlayerId) &&
+          Math.hypot(ball.x - a.x, ball.z - a.z) < 2.2
+        ) {
           const user = a.id === controlledPlayerId ? a : b;
           if (user.tackleCooldown <= 0 && ball.lastTouchTeam === 'away') {
             user.tackleCooldown = 2.0;

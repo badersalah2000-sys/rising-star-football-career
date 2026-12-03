@@ -171,6 +171,10 @@ export function stepBallPhysics(
     ball.pickupCooldown = Math.max(0, ball.pickupCooldown - dt);
   }
 
+  const prevX = ball.x;
+  const prevY = ball.y;
+  const prevZ = ball.z;
+
   // Gravity & air drag
   ball.vy += GRAVITY * dt;
   const airFactor = Math.exp(-AIR_DRAG * dt);
@@ -210,52 +214,86 @@ export function stepBallPhysics(
     if (collideSphereWithCrossbar(ball, gx, GH, -GHW, GHW, PR)) hitPost = true;
   }
 
-  // Goal detection (ball center crosses goal line between posts & below crossbar)
+  // Goal detection (ball must cross the goal line from the pitch side between posts & below crossbar)
   let scoredBy: TeamId | null = null;
-  if (allowGoalDetection && Math.abs(ball.z) < GHW - PR * 0.5 && ball.y < GH - PR * 0.5) {
-    if (ball.x > HL + R * 0.35) {
+  if (
+    allowGoalDetection &&
+    Math.abs(ball.z) < GHW - PR * 0.5 &&
+    ball.y < GH - PR * 0.5 &&
+    Math.abs(prevZ) <= GHW &&
+    prevY <= GH
+  ) {
+    if (prevX <= HL + R * 0.35 && ball.x > HL + R * 0.35) {
       scoredBy = 'home';
-    } else if (ball.x < -(HL + R * 0.35)) {
+    } else if (prevX >= -(HL + R * 0.35) && ball.x < -(HL + R * 0.35)) {
       scoredBy = 'away';
     }
   }
 
-  // Goal net containment when inside goal box (x beyond +-HL, |z| < GHW)
-  const inZGoalMouth = Math.abs(ball.z) <= GHW + PR;
-  if (inZGoalMouth && ball.y <= GH + PR) {
-    if (ball.x > HL + GD - R) {
-      ball.x = HL + GD - R;
-      ball.vx = -Math.abs(ball.vx) * NET_DAMPING;
-    } else if (ball.x < -(HL + GD - R)) {
-      ball.x = -(HL + GD - R);
-      ball.vx = Math.abs(ball.vx) * NET_DAMPING;
+  // Goal net containment & outer net collisions for both goal cages
+  const backLimit = HL + GD;
+  if (Math.abs(ball.x) > HL + R * 0.25 && Math.abs(ball.x) < backLimit + R && Math.abs(ball.z) <= GHW + R && ball.y <= GH + R) {
+    const isHomeSide = ball.x < 0;
+    const hitBackFromOutside = isHomeSide ? prevX <= -backLimit : prevX >= backLimit;
+
+    if (hitBackFromOutside) {
+      if (isHomeSide && ball.x > -(backLimit + R)) {
+        ball.x = -(backLimit + R);
+        ball.vx = -Math.abs(ball.vx) * NET_DAMPING;
+      } else if (!isHomeSide && ball.x < backLimit + R) {
+        ball.x = backLimit + R;
+        ball.vx = Math.abs(ball.vx) * NET_DAMPING;
+      }
+    } else if (prevY >= GH) {
+      // Ball landed on top of the goal net from above
+      if (ball.y < GH + R) {
+        ball.y = GH + R;
+        ball.vy = Math.abs(ball.vy) * NET_DAMPING;
+      }
+    } else if (Math.abs(prevZ) >= GHW) {
+      // Ball hit the outside of the side net
+      if (Math.abs(ball.z) < GHW + R) {
+        const sideSign = Math.sign(prevZ) || Math.sign(ball.z) || 1;
+        ball.z = sideSign * (GHW + R);
+        ball.vz = sideSign * Math.abs(ball.vz) * NET_DAMPING;
+      }
+    } else {
+      // Ball is inside the goal cage: contain against back, side, and top inner net faces
+      if (ball.x > backLimit - R) {
+        ball.x = backLimit - R;
+        ball.vx = -Math.abs(ball.vx) * NET_DAMPING;
+      } else if (ball.x < -(backLimit - R)) {
+        ball.x = -(backLimit - R);
+        ball.vx = Math.abs(ball.vx) * NET_DAMPING;
+      }
+      if (Math.abs(ball.z) > GHW - R) {
+        const sideSign = Math.sign(ball.z) || 1;
+        ball.z = sideSign * (GHW - R);
+        ball.vz = -sideSign * Math.abs(ball.vz) * NET_DAMPING;
+      }
+      if (ball.y > GH - R) {
+        ball.y = GH - R;
+        ball.vy = -Math.abs(ball.vy) * NET_DAMPING;
+      }
     }
-    if (Math.abs(ball.x) > HL + R && Math.abs(ball.z) > GHW - R) {
-      ball.z = Math.sign(ball.z) * (GHW - R);
-      ball.vz = -ball.vz * NET_DAMPING;
-    }
-    if (Math.abs(ball.x) > HL + R && ball.y > GH - R) {
-      ball.y = GH - R;
-      ball.vy = -Math.abs(ball.vy) * NET_DAMPING;
-    }
-  } else {
-    // Perimeter ad-board containment for continuous fast-paced 5v5 action
-    const maxX = PITCH_CONFIG.BOARD_HALF_LENGTH - R;
-    const maxZ = PITCH_CONFIG.BOARD_HALF_WIDTH - R;
-    if (ball.x > maxX) {
-      ball.x = maxX;
-      ball.vx = -Math.abs(ball.vx) * 0.65;
-    } else if (ball.x < -maxX) {
-      ball.x = -maxX;
-      ball.vx = Math.abs(ball.vx) * 0.65;
-    }
-    if (ball.z > maxZ) {
-      ball.z = maxZ;
-      ball.vz = -Math.abs(ball.vz) * 0.65;
-    } else if (ball.z < -maxZ) {
-      ball.z = -maxZ;
-      ball.vz = Math.abs(ball.vz) * 0.65;
-    }
+  }
+
+  // Perimeter ad-board containment for continuous fast-paced 5v5 action
+  const maxX = PITCH_CONFIG.BOARD_HALF_LENGTH - R;
+  const maxZ = PITCH_CONFIG.BOARD_HALF_WIDTH - R;
+  if (ball.x > maxX) {
+    ball.x = maxX;
+    ball.vx = -Math.abs(ball.vx) * 0.65;
+  } else if (ball.x < -maxX) {
+    ball.x = -maxX;
+    ball.vx = Math.abs(ball.vx) * 0.65;
+  }
+  if (ball.z > maxZ) {
+    ball.z = maxZ;
+    ball.vz = -Math.abs(ball.vz) * 0.65;
+  } else if (ball.z < -maxZ) {
+    ball.z = -maxZ;
+    ball.vz = Math.abs(ball.vz) * 0.65;
   }
 
   return { scoredBy, hitPost, bouncedGround };

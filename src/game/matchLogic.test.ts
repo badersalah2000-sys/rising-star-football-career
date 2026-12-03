@@ -11,12 +11,13 @@ import {
   computeOverallRating,
   createDefaultCareerProfile,
 } from './CareerManager';
+import { stepFootballAI } from './FootballAI';
 import {
   calculateMatchRating,
   createInitialPlayers,
   MatchManager,
 } from './MatchManager';
-import { selectPassTarget } from './PlayerController';
+import { PlayerController, selectPassTarget } from './PlayerController';
 import { PITCH_CONFIG } from './types';
 
 test('BallPhysics detects home goal when ball crosses +X goal line inside posts & crossbar', () => {
@@ -55,6 +56,35 @@ test('BallPhysics collides with goalpost and rebounds without scoring when hitti
   assert.equal(hitPost, true);
   assert.equal(scored, false);
   assert.ok(ball.vx < 0, 'Ball should bounce backward off goalpost');
+});
+
+test('BallPhysics blocks balls hitting outer side-net or behind back-net without teleporting into goal', () => {
+  // Ball moving beside outer side net toward z = 0
+  const sideBall = createInitialBallState();
+  sideBall.x = PITCH_CONFIG.HALF_LENGTH + 0.8;
+  sideBall.y = 0.5;
+  sideBall.z = PITCH_CONFIG.GOAL_HALF_WIDTH + 0.15;
+  sideBall.vx = 1.0;
+  sideBall.vz = -8.0;
+
+  for (let i = 0; i < 10; i++) {
+    const res = stepBallPhysics(sideBall, 0.016, true);
+    assert.equal(res.scoredBy, null);
+  }
+  assert.ok(sideBall.z >= PITCH_CONFIG.GOAL_HALF_WIDTH + PITCH_CONFIG.BALL_RADIUS - 1e-4);
+
+  // Ball behind the back net moving back toward goal line
+  const backBall = createInitialBallState();
+  backBall.x = PITCH_CONFIG.HALF_LENGTH + PITCH_CONFIG.GOAL_DEPTH + 0.4;
+  backBall.y = 0.5;
+  backBall.z = 0.2;
+  backBall.vx = -12.0;
+
+  for (let i = 0; i < 15; i++) {
+    const res = stepBallPhysics(backBall, 0.016, true);
+    assert.equal(res.scoredBy, null);
+  }
+  assert.ok(backBall.x >= PITCH_CONFIG.HALF_LENGTH + PITCH_CONFIG.GOAL_DEPTH + PITCH_CONFIG.BALL_RADIUS - 1e-4);
 });
 
 test('BallPhysics ground bounce and resetBallToCenter work properly', () => {
@@ -115,6 +145,54 @@ test('selectPassTarget picks teammate in aiming direction', () => {
 
   const targetRight = selectPassTarget(passer, players, -0.3, 1.0);
   assert.equal(targetRight?.id, 'home_RW');
+});
+
+test('stepFootballAI only credits tackleByUser on opponent contact, not teammate contact', () => {
+  const players = createInitialPlayers('Alex Mercer', 10);
+  const user = players.find((p) => p.id === 'home_ST')!;
+  const mate = players.find((p) => p.id === 'home_LW')!;
+  const ball = createInitialBallState();
+  ball.lastTouchTeam = 'away';
+
+  // Move all other players away and overlap user with teammate near the ball
+  for (const p of players) {
+    p.x = -20;
+    p.z = 12;
+  }
+  user.x = 0;
+  user.z = 0;
+  mate.x = 0.2;
+  mate.z = 0;
+  ball.x = 0.5;
+  ball.z = 0;
+
+  const mateRes = stepFootballAI(players, ball, user.id, 0.016);
+  assert.equal(mateRes.tackleByUser, false);
+
+  const opp = players.find((p) => p.id === 'away_ST')!;
+  opp.x = 0.2;
+  opp.z = 0;
+  mate.x = -15;
+  const oppRes = stepFootballAI(players, ball, user.id, 0.016);
+  assert.equal(oppRes.tackleByUser, true);
+});
+
+test('PlayerController ignores KeyK repeat events after max shot charge auto-fire', () => {
+  const controller = new PlayerController();
+  const handleKeyDown = (controller as unknown as { handleKeyDown: (e: KeyboardEvent) => void }).handleKeyDown.bind(controller);
+
+  handleKeyDown({ code: 'KeyK', repeat: false, target: null, preventDefault() {} } as unknown as KeyboardEvent);
+  assert.equal(controller.isChargingShot(), true);
+
+  // Charge to 1.0 so it auto-fires
+  const fired = controller.consumeFrameInput(1.0);
+  assert.equal(fired.shootReleased, true);
+  assert.equal(controller.isChargingShot(), false);
+
+  // Subsequent auto-repeat keydown while K stays held should not re-arm shot charge
+  handleKeyDown({ code: 'KeyK', repeat: true, target: null, preventDefault() {} } as unknown as KeyboardEvent);
+  assert.equal(controller.isChargingShot(), false);
+  controller.dispose();
 });
 
 test('CareerManager computes OVR, match rating, and upgrades stats after match win', () => {

@@ -232,6 +232,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 onPointerDown={() => onTouchSprint(true)}
                 onPointerUp={() => onTouchSprint(false)}
                 onPointerLeave={() => onTouchSprint(false)}
+                onPointerCancel={() => onTouchSprint(false)}
                 className="px-2 sm:px-3 py-2.5 sm:py-3 rounded-lg bg-[#091220]/90 border border-slate-600 text-[10px] sm:text-xs font-bold text-amber-300 active:bg-amber-400 active:text-slate-950 whitespace-nowrap"
               >
                 SPRINT

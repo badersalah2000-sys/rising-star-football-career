@@ -205,7 +205,7 @@ export class PlayerController {
     if (code === 'KeyL' && !e.repeat) {
       this.throughPassQueued = true;
     }
-    if (code === 'KeyK') {
+    if (code === 'KeyK' && !e.repeat) {
       this.shootHeld = true;
     }
     this.keys.add(code);

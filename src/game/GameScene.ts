@@ -73,7 +73,9 @@ export class GameSceneEngine {
   private quality: QualityLevel;
 
   private stadium: StadiumBuildResult;
+  private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
   private envRT: THREE.WebGLRenderTarget;
 
   private matchManager = new MatchManager();
@@ -97,11 +99,14 @@ export class GameSceneEngine {
   private frameId = 0;
   private isTimeoutId = false;
   private disposed = false;
+  private contextLost = false;
   private lastTimestamp = 0;
   private simTime = 0;
   private hudEmitAccum = 0;
   private resizeObserver: ResizeObserver;
   private onVisibilityBound: () => void;
+  private onContextLostBound: (e: Event) => void;
+  private onContextRestoredBound: () => void;
 
   constructor(
     container: HTMLElement,
@@ -158,8 +163,8 @@ export class GameSceneEngine {
     pmremGenerator.dispose();
 
     // Stadium Lighting Rig (Warm Floodlight Key + Cool Sky/Turf Fill + Subtle Rim)
-    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x164e32, 0.72);
-    this.scene.add(hemiLight);
+    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x164e32, 0.72);
+    this.scene.add(this.hemiLight);
 
     this.keyLight = new THREE.DirectionalLight(0xfff1d6, 1.95);
     this.keyLight.position.set(-22, 34, 18);
@@ -174,9 +179,9 @@ export class GameSceneEngine {
     this.keyLight.shadow.normalBias = 0.02;
     this.scene.add(this.keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.65);
-    rimLight.position.set(26, 18, -22);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0x60a5fa, 0.65);
+    this.rimLight.position.set(26, 18, -22);
+    this.scene.add(this.rimLight);
 
     // Build Stadium & Pitch
     this.stadium = createStadiumScene(this.renderer, this.quality);
@@ -229,15 +234,47 @@ export class GameSceneEngine {
     this.resizeObserver.observe(this.container);
 
     this.onVisibilityBound = () => {
-      if (!document.hidden) {
+      if (document.hidden) {
+        this.playerController.clearAllInputs();
+        if (this.frameId !== 0) {
+          if (this.isTimeoutId) clearTimeout(this.frameId);
+          else cancelAnimationFrame(this.frameId);
+          this.frameId = 0;
+        }
+      } else if (!this.disposed && !this.contextLost) {
         this.lastTimestamp = performance.now();
+        if (this.frameId === 0) {
+          this.scheduleNextTick();
+        }
       }
     };
     document.addEventListener('visibilitychange', this.onVisibilityBound);
 
+    this.onContextLostBound = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+      this.playerController.clearAllInputs();
+      if (this.frameId !== 0) {
+        if (this.isTimeoutId) clearTimeout(this.frameId);
+        else cancelAnimationFrame(this.frameId);
+        this.frameId = 0;
+      }
+    };
+    this.onContextRestoredBound = () => {
+      this.contextLost = false;
+      this.lastTimestamp = performance.now();
+      if (!this.disposed && !document.hidden && this.frameId === 0) {
+        this.scheduleNextTick();
+      }
+    };
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLostBound);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestoredBound);
+
     this.emitHudSnapshot();
     this.lastTimestamp = performance.now();
-    this.scheduleNextTick();
+    if (!document.hidden) {
+      this.scheduleNextTick();
+    }
   }
 
   private initPlayers(): void {
@@ -299,7 +336,16 @@ export class GameSceneEngine {
   }
 
   public startMatch(): void {
-    this.initPlayers();
+    if (this.players.length === 0) {
+      this.initPlayers();
+    } else {
+      for (const p of this.players) {
+        p.stamina = 100;
+        p.gaitPhase = 0;
+      }
+    }
+    for (const pt of this.particles) pt.active = false;
+    this.particleMesh.visible = false;
     resetPlayersToKickoff(this.players);
     resetBallToCenter(this.ball);
     this.playerController.clearAllInputs();
@@ -461,9 +507,11 @@ export class GameSceneEngine {
     if (clockResult.kickoffReady) {
       resetPlayersToKickoff(this.players);
       resetBallToCenter(this.ball);
+      this.playerController.clearAllInputs();
       this.soundEngine.playWhistle('short');
       this.callbacks.onStateChange('playing');
     } else if (clockResult.matchFinished) {
+      this.playerController.clearAllInputs();
       this.soundEngine.playWhistle('fulltime');
       this.callbacks.onStateChange('gameover');
       this.callbacks.onMatchEnd(this.matchManager.getStatsSnapshot());
@@ -472,9 +520,13 @@ export class GameSceneEngine {
     }
 
     const isGoalCelebration = this.matchManager.state === 'goal_celebration';
-    const input = this.playerController.consumeFrameInput(dt);
+    let isSprinting = false;
 
-    if (!isGoalCelebration) {
+    if (isGoalCelebration) {
+      this.playerController.clearAllInputs();
+    } else {
+      const input = this.playerController.consumeFrameInput(dt);
+      isSprinting = input.sprint;
       if (input.switchPressed) {
         this.matchManager.switchToClosestTeammate(this.players, this.ball.x, this.ball.z);
       }
@@ -604,7 +656,7 @@ export class GameSceneEngine {
       controlled.z,
       this.ball.x,
       this.ball.z,
-      input.sprint && controlled.stamina > 5,
+      isSprinting && controlled.stamina > 5,
       dt,
     );
 
@@ -708,7 +760,10 @@ export class GameSceneEngine {
   }
 
   private scheduleNextTick(): void {
-    if (this.disposed) return;
+    if (this.disposed || document.hidden || this.contextLost) {
+      this.frameId = 0;
+      return;
+    }
     if (this.isSoftwareGl) {
       this.afterDraw(() => this.tick());
     } else {
@@ -718,28 +773,32 @@ export class GameSceneEngine {
   }
 
   private tick(): void {
-    if (this.disposed) return;
+    this.frameId = 0;
+    if (this.disposed || document.hidden || this.contextLost) return;
 
     const now = performance.now();
     const rawDt = (now - this.lastTimestamp) / 1000;
     this.lastTimestamp = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
-    if (!document.hidden) {
-      this.stepSimulation(dt);
-      this.renderer.render(this.scene, this.camera);
-    }
+    this.stepSimulation(dt);
+    this.renderer.render(this.scene, this.camera);
 
     this.scheduleNextTick();
   }
 
   public dispose(): void {
     this.disposed = true;
-    if (this.isTimeoutId) clearTimeout(this.frameId);
-    else cancelAnimationFrame(this.frameId);
+    if (this.frameId !== 0) {
+      if (this.isTimeoutId) clearTimeout(this.frameId);
+      else cancelAnimationFrame(this.frameId);
+      this.frameId = 0;
+    }
 
     this.resizeObserver.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibilityBound);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLostBound);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
     this.playerController.dispose();
     this.soundEngine.dispose();
 
@@ -748,7 +807,12 @@ export class GameSceneEngine {
     for (const rig of this.playerRigs.values()) rig.dispose();
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
+    this.keyLight.shadow.map?.dispose();
+    this.hemiLight.dispose();
+    this.keyLight.dispose();
+    this.rimLight.dispose();
     this.envRT.dispose();
+    this.scene.clear();
 
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

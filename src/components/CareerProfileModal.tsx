@@ -18,12 +18,22 @@ export const CareerProfileModal: React.FC<CareerProfileModalProps> = ({
 }) => {
   const [name, setName] = useState(career.playerName);
   const [position, setPosition] = useState<CareerPosition>(career.position);
-  const [shirtNumber, setShirtNumber] = useState(career.shirtNumber);
+  const [shirtNumberInput, setShirtNumberInput] = useState(String(career.shirtNumber));
   const [confirmReset, setConfirmReset] = useState(false);
+
+  const parseShirtNumber = (raw: string): number => {
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) return career.shirtNumber;
+    return Math.max(1, Math.min(99, parsed));
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveIdentity({ playerName: name, position, shirtNumber });
+    onSaveIdentity({
+      playerName: name,
+      position,
+      shirtNumber: parseShirtNumber(shirtNumberInput),
+    });
     onClose();
   };
 
@@ -84,8 +94,9 @@ export const CareerProfileModal: React.FC<CareerProfileModalProps> = ({
                 min={1}
                 max={99}
                 required
-                value={shirtNumber}
-                onChange={(e) => setShirtNumber(Number(e.target.value) || 10)}
+                value={shirtNumberInput}
+                onChange={(e) => setShirtNumberInput(e.target.value)}
+                onBlur={() => setShirtNumberInput(String(parseShirtNumber(shirtNumberInput)))}
                 className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white tabular-nums focus:outline-none focus:border-amber-400"
               />
             </div>
