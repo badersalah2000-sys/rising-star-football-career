@@ -23,7 +23,9 @@ import {
 import {
   createBallVisual,
   createPlayerRig,
+  createSharedPlayerGeometries,
   PlayerVisualRig,
+  SharedPlayerGeometries,
   updatePlayerRigVisual,
 } from './PlayerModels';
 import { SoundEngine } from './SoundEngine';
@@ -44,9 +46,32 @@ const _upVec = new THREE.Vector3(0, 1, 0);
 const _deltaQuat = new THREE.Quaternion();
 const _crowdDummy = new THREE.Object3D();
 const _particleDummy = new THREE.Object3D();
+const _trailDummy = new THREE.Object3D();
+const _dustDummy = new THREE.Object3D();
 const _particleColor = new THREE.Color();
 
 interface ConfettiParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+}
+
+interface TrailSample {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  life: number;
+  maxLife: number;
+}
+
+interface TurfDustParticle {
   active: boolean;
   x: number;
   y: number;
@@ -76,6 +101,7 @@ export class GameSceneEngine {
   private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
+  private fillLight: THREE.DirectionalLight;
   private envRT: THREE.WebGLRenderTarget;
 
   private matchManager = new MatchManager();
@@ -84,6 +110,7 @@ export class GameSceneEngine {
   private soundEngine = new SoundEngine();
 
   private players: PlayerSimData[] = [];
+  private playerGeos: SharedPlayerGeometries;
   private playerRigs = new Map<string, PlayerVisualRig>();
   private ball: BallState = createInitialBallState();
   private ballVisual: ReturnType<typeof createBallVisual>;
@@ -92,6 +119,19 @@ export class GameSceneEngine {
   private particleMesh: THREE.InstancedMesh;
   private particles: ConfettiParticle[] = [];
   private readonly particleCount = 48;
+
+  // Pooled power-shot ball trail
+  private trailMesh: THREE.InstancedMesh;
+  private trailSamples: TrailSample[] = [];
+  private readonly trailCount = 14;
+  private trailCursor = 0;
+  private trailAccum = 0;
+
+  // Pooled kick / bounce turf dust burst
+  private dustMesh: THREE.InstancedMesh;
+  private dustParticles: TurfDustParticle[] = [];
+  private readonly dustCount = 32;
+  private dustCursor = 0;
 
   private careerProfile: CareerProfile;
   private callbacks: GameEngineCallbacks;
@@ -103,6 +143,7 @@ export class GameSceneEngine {
   private lastTimestamp = 0;
   private simTime = 0;
   private hudEmitAccum = 0;
+  private lastGoalX: number = PITCH_CONFIG.HALF_LENGTH;
   private resizeObserver: ResizeObserver;
   private onVisibilityBound: () => void;
   private onContextLostBound: (e: Event) => void;
@@ -142,31 +183,31 @@ export class GameSceneEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(width, height);
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    const bgHex = 0x091322;
-    this.scene.background = new THREE.Color(bgHex);
-    this.scene.fog = new THREE.FogExp2(bgHex, 0.0085);
+    this.scene.background = new THREE.Color(0x09162a);
+    this.scene.fog = new THREE.FogExp2(0x0c192e, 0.0062);
 
-    this.camera = new THREE.PerspectiveCamera(50, width / height, 0.25, 320);
+    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.25, 340);
 
     // Procedural studio/stadium environment reflections
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
     this.envRT = pmremGenerator.fromScene(roomEnv, 0.04);
     this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.55;
     roomEnv.dispose();
     pmremGenerator.dispose();
 
-    // Stadium Lighting Rig (Warm Floodlight Key + Cool Sky/Turf Fill + Subtle Rim)
-    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x164e32, 0.72);
+    // 4-Light Stadium Broadcast Rig (Key Floodlight + Sky/Turf Hemi + Cyan Rim + Opposite Warm Fill)
+    this.hemiLight = new THREE.HemisphereLight(0x7fb5ff, 0x164a2c, 0.72);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff1d6, 1.95);
+    this.keyLight = new THREE.DirectionalLight(0xfff2dc, 1.92);
     this.keyLight.position.set(-22, 34, 18);
     this.keyLight.shadow.camera.near = 5;
     this.keyLight.shadow.camera.far = 95;
@@ -175,20 +216,25 @@ export class GameSceneEngine {
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
-    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.bias = -0.00045;
     this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.radius = 2.5;
     this.scene.add(this.keyLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x60a5fa, 0.65);
+    this.rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.85);
     this.rimLight.position.set(26, 18, -22);
     this.scene.add(this.rimLight);
+
+    this.fillLight = new THREE.DirectionalLight(0xfde68a, 0.36);
+    this.fillLight.position.set(18, 22, 28);
+    this.scene.add(this.fillLight);
 
     // Build Stadium & Pitch
     this.stadium = createStadiumScene(this.renderer, this.quality);
     this.scene.add(this.stadium.group);
 
     // Build Ball
-    this.ballVisual = createBallVisual();
+    this.ballVisual = createBallVisual(this.renderer.capabilities.getMaxAnisotropy());
     this.scene.add(this.ballVisual.mesh);
     this.scene.add(this.ballVisual.shadow);
 
@@ -222,7 +268,59 @@ export class GameSceneEngine {
     if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
     this.scene.add(this.particleMesh);
 
-    // Initialize 5v5 Players
+    // Build Pooled Power-Shot Trail
+    const trailGeo = new THREE.SphereGeometry(PITCH_CONFIG.BALL_RADIUS * 0.72, 10, 8);
+    const trailMat = new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    this.trailMesh = new THREE.InstancedMesh(trailGeo, trailMat, this.trailCount);
+    this.trailMesh.frustumCulled = false;
+    this.trailMesh.visible = false;
+    for (let i = 0; i < this.trailCount; i++) {
+      this.trailSamples.push({ active: false, x: 0, y: -10, z: 0, life: 0, maxLife: 0.22 });
+      _trailDummy.position.set(0, -10, 0);
+      _trailDummy.scale.set(0, 0, 0);
+      _trailDummy.updateMatrix();
+      this.trailMesh.setMatrixAt(i, _trailDummy.matrix);
+    }
+    this.trailMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.trailMesh);
+
+    // Build Pooled Turf Dust Burst
+    const dustGeo = new THREE.DodecahedronGeometry(0.075, 0);
+    const dustMat = new THREE.MeshStandardMaterial({
+      color: 0x4d7c3f,
+      roughness: 0.95,
+      metalness: 0.0,
+    });
+    this.dustMesh = new THREE.InstancedMesh(dustGeo, dustMat, this.dustCount);
+    this.dustMesh.frustumCulled = false;
+    this.dustMesh.visible = false;
+    for (let i = 0; i < this.dustCount; i++) {
+      this.dustParticles.push({
+        active: false,
+        x: 0,
+        y: -10,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 0.45,
+      });
+      _dustDummy.position.set(0, -10, 0);
+      _dustDummy.scale.set(0, 0, 0);
+      _dustDummy.updateMatrix();
+      this.dustMesh.setMatrixAt(i, _dustDummy.matrix);
+    }
+    this.dustMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.dustMesh);
+
+    // Initialize Shared Geometries & 5v5 Players
+    this.playerGeos = createSharedPlayerGeometries();
     this.initPlayers();
     this.applyQuality(this.quality);
 
@@ -289,7 +387,7 @@ export class GameSceneEngine {
       this.careerProfile.shirtNumber,
     );
     for (const p of this.players) {
-      const rig = createPlayerRig(p);
+      const rig = createPlayerRig(p, this.playerGeos);
       this.playerRigs.set(p.id, rig);
       this.scene.add(rig.root);
       updatePlayerRigVisual(rig, p, p.id === this.matchManager.controlledPlayerId, 0);
@@ -300,15 +398,17 @@ export class GameSceneEngine {
     this.careerProfile = profile;
     const userPlayer = this.players.find((p) => p.id === 'home_ST');
     if (userPlayer) {
+      const appearanceChanged =
+        userPlayer.name !== profile.playerName || userPlayer.shirtNumber !== profile.shirtNumber;
       userPlayer.name = profile.playerName;
-      if (userPlayer.shirtNumber !== profile.shirtNumber) {
-        userPlayer.shirtNumber = profile.shirtNumber;
+      userPlayer.shirtNumber = profile.shirtNumber;
+      if (appearanceChanged) {
         const oldRig = this.playerRigs.get(userPlayer.id);
         if (oldRig) {
           this.scene.remove(oldRig.root);
           oldRig.dispose();
         }
-        const newRig = createPlayerRig(userPlayer);
+        const newRig = createPlayerRig(userPlayer, this.playerGeos);
         this.playerRigs.set(userPlayer.id, newRig);
         this.scene.add(newRig.root);
         updatePlayerRigVisual(
@@ -347,6 +447,19 @@ export class GameSceneEngine {
     for (const cone of this.stadium.floodlightCones) {
       cone.visible = showCones;
     }
+    if (quality === 'Low') {
+      this.trailMesh.visible = false;
+      this.dustMesh.visible = false;
+    }
+  }
+
+  private clearPooledVfx(): void {
+    for (const pt of this.particles) pt.active = false;
+    this.particleMesh.visible = false;
+    for (const ts of this.trailSamples) ts.active = false;
+    this.trailMesh.visible = false;
+    for (const dp of this.dustParticles) dp.active = false;
+    this.dustMesh.visible = false;
   }
 
   public startMatch(): void {
@@ -358,8 +471,7 @@ export class GameSceneEngine {
         p.gaitPhase = 0;
       }
     }
-    for (const pt of this.particles) pt.active = false;
-    this.particleMesh.visible = false;
+    this.clearPooledVfx();
     resetPlayersToKickoff(this.players);
     resetBallToCenter(this.ball);
     this.playerController.clearAllInputs();
@@ -395,6 +507,7 @@ export class GameSceneEngine {
 
   public returnToTitle(): void {
     this.matchManager.state = 'title';
+    this.clearPooledVfx();
     resetPlayersToKickoff(this.players);
     resetBallToCenter(this.ball);
     this.playerController.clearAllInputs();
@@ -475,7 +588,109 @@ export class GameSceneEngine {
     }
   }
 
-  private updateCrowdCheer(dt: number, cheering: boolean): void {
+  private spawnTurfDust(x: number, z: number, count: number, power = 0.7): void {
+    if (this.quality === 'Low') return;
+    this.dustMesh.visible = true;
+    const clampedCount = Math.min(count, 10);
+    for (let i = 0; i < clampedCount; i++) {
+      const dp = this.dustParticles[this.dustCursor];
+      this.dustCursor = (this.dustCursor + 1) % this.dustCount;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (1.2 + Math.random() * 2.8) * (0.6 + power * 0.6);
+      dp.active = true;
+      dp.x = x + (Math.random() - 0.5) * 0.25;
+      dp.y = 0.08 + Math.random() * 0.1;
+      dp.z = z + (Math.random() - 0.5) * 0.25;
+      dp.vx = Math.cos(ang) * spd;
+      dp.vy = 1.4 + Math.random() * 2.2 * (0.6 + power * 0.5);
+      dp.vz = Math.sin(ang) * spd;
+      dp.life = 0;
+      dp.maxLife = 0.34 + Math.random() * 0.22;
+    }
+  }
+
+  private updateDustParticles(dt: number): void {
+    if (this.quality === 'Low') return;
+    let anyActive = false;
+    for (let i = 0; i < this.dustCount; i++) {
+      const dp = this.dustParticles[i];
+      if (!dp.active) continue;
+      dp.life += dt;
+      if (dp.life >= dp.maxLife) {
+        dp.active = false;
+        _dustDummy.position.set(0, -10, 0);
+        _dustDummy.scale.set(0, 0, 0);
+        _dustDummy.updateMatrix();
+        this.dustMesh.setMatrixAt(i, _dustDummy.matrix);
+        continue;
+      }
+      anyActive = true;
+      dp.vy -= 9.5 * dt;
+      dp.x += dp.vx * dt;
+      dp.y = Math.max(0.03, dp.y + dp.vy * dt);
+      dp.z += dp.vz * dt;
+      const s = (1 - dp.life / dp.maxLife) * 1.15;
+      _dustDummy.position.set(dp.x, dp.y, dp.z);
+      _dustDummy.rotation.set(dp.life * 4, dp.life * 5, 0);
+      _dustDummy.scale.set(s, s, s);
+      _dustDummy.updateMatrix();
+      this.dustMesh.setMatrixAt(i, _dustDummy.matrix);
+    }
+    if (anyActive) {
+      this.dustMesh.instanceMatrix.needsUpdate = true;
+    } else if (this.dustMesh.visible) {
+      this.dustMesh.visible = false;
+    }
+  }
+
+  private updateBallTrail(dt: number): void {
+    if (this.quality === 'Low') return;
+    const horizSpeed = Math.hypot(this.ball.vx, this.ball.vz);
+    const isFastShot = horizSpeed > 15.5 || (this.ball.pickupCooldown > 0 && horizSpeed > 11.5);
+    if (isFastShot) {
+      this.trailAccum += dt;
+      if (this.trailAccum >= 0.018) {
+        this.trailAccum = 0;
+        const ts = this.trailSamples[this.trailCursor];
+        this.trailCursor = (this.trailCursor + 1) % this.trailCount;
+        ts.active = true;
+        ts.x = this.ball.x;
+        ts.y = this.ball.y;
+        ts.z = this.ball.z;
+        ts.life = 0;
+        ts.maxLife = 0.22;
+        this.trailMesh.visible = true;
+      }
+    }
+
+    let anyActive = false;
+    for (let i = 0; i < this.trailCount; i++) {
+      const ts = this.trailSamples[i];
+      if (!ts.active) continue;
+      ts.life += dt;
+      if (ts.life >= ts.maxLife) {
+        ts.active = false;
+        _trailDummy.position.set(0, -10, 0);
+        _trailDummy.scale.set(0, 0, 0);
+        _trailDummy.updateMatrix();
+        this.trailMesh.setMatrixAt(i, _trailDummy.matrix);
+        continue;
+      }
+      anyActive = true;
+      const s = (1 - ts.life / ts.maxLife) * 0.92;
+      _trailDummy.position.set(ts.x, ts.y, ts.z);
+      _trailDummy.scale.set(s, s, s);
+      _trailDummy.updateMatrix();
+      this.trailMesh.setMatrixAt(i, _trailDummy.matrix);
+    }
+    if (anyActive) {
+      this.trailMesh.instanceMatrix.needsUpdate = true;
+    } else if (this.trailMesh.visible) {
+      this.trailMesh.visible = false;
+    }
+  }
+
+  private updateCrowdCheer(_dt: number, cheering: boolean): void {
     if (this.quality === 'Low') return;
     if (!cheering && Math.floor(this.simTime * 10) % 2 !== 0) return;
 
@@ -483,24 +698,34 @@ export class GameSceneEngine {
     const freq = cheering ? 11.0 : 2.2;
     const count = this.stadium.crowdCount;
     const base = this.stadium.crowdBasePositions;
+    const scales = this.stadium.crowdBaseScales;
 
     for (let i = 0; i < count; i += 2) {
       const bx = base[i * 3];
       const by = base[i * 3 + 1];
       const bz = base[i * 3 + 2];
+      const bs = scales[i] || 1;
       const bob = Math.abs(Math.sin(this.simTime * freq + i * 0.7)) * amp;
       _crowdDummy.position.set(bx, by + bob, bz);
       _crowdDummy.rotation.y = Math.atan2(-bx, -bz);
-      _crowdDummy.scale.set(1, 1, 1);
+      _crowdDummy.scale.set(bs, bs, bs);
       _crowdDummy.updateMatrix();
       this.stadium.crowdMesh.setMatrixAt(i, _crowdDummy.matrix);
     }
     this.stadium.crowdMesh.instanceMatrix.needsUpdate = true;
   }
 
+  private updateCornerFlags(): void {
+    const flags = this.stadium.cornerFlags;
+    for (let i = 0; i < flags.length; i++) {
+      flags[i].rotation.y = Math.sin(this.simTime * 4.2 + i * 1.3) * 0.28 + 0.15;
+    }
+  }
+
   private stepSimulation(dt: number): void {
     this.simTime += dt;
     const state = this.matchManager.state;
+    this.updateCornerFlags();
 
     if (state === 'title') {
       this.cameraController.updateTitleOrbit(this.camera, dt);
@@ -584,6 +809,12 @@ export class GameSceneEngine {
       );
       if (actionRes.kicked) {
         this.soundEngine.playKick(actionRes.power);
+        this.spawnTurfDust(
+          this.ball.x,
+          this.ball.z,
+          actionRes.kicked === 'shoot' ? 9 : 5,
+          actionRes.power,
+        );
         if (actionRes.kicked === 'shoot') {
           this.matchManager.userShots += 1;
         } else {
@@ -597,6 +828,7 @@ export class GameSceneEngine {
       const aiRes = stepFootballAI(this.players, this.ball, controlled.id, dt);
       if (aiRes.kicked) {
         this.soundEngine.playKick(aiRes.kickPower);
+        this.spawnTurfDust(this.ball.x, this.ball.z, 5, aiRes.kickPower);
       }
       if (aiRes.tackleByUser) {
         this.matchManager.userTackles += 1;
@@ -624,6 +856,9 @@ export class GameSceneEngine {
 
     // Ball Physics & Goal Detection
     const ballStep = stepBallPhysics(this.ball, dt, !isGoalCelebration);
+    if (ballStep.bouncedGround && Math.hypot(this.ball.vx, this.ball.vz) > 9) {
+      this.spawnTurfDust(this.ball.x, this.ball.z, 4, 0.45);
+    }
     if (ballStep.hitPost) {
       this.soundEngine.playPostClang();
       this.cameraController.addTrauma(0.35);
@@ -640,11 +875,13 @@ export class GameSceneEngine {
       const assisterId =
         this.ball.previousTouchTeam === ballStep.scoredBy ? this.ball.previousTouchPlayerId : null;
 
+      this.lastGoalX =
+        ballStep.scoredBy === 'home' ? PITCH_CONFIG.HALF_LENGTH : -PITCH_CONFIG.HALF_LENGTH;
       this.matchManager.registerGoal(ballStep.scoredBy, scorerId, scorerName, assisterId);
       this.soundEngine.playWhistle('double');
       this.soundEngine.playGoalCheer();
       this.cameraController.addTrauma(0.65);
-      this.spawnGoalConfetti(ballStep.scoredBy === 'home' ? PITCH_CONFIG.HALF_LENGTH : -PITCH_CONFIG.HALF_LENGTH);
+      this.spawnGoalConfetti(this.lastGoalX);
       this.callbacks.onStateChange('goal_celebration');
       this.emitHudSnapshot();
     }
@@ -656,11 +893,20 @@ export class GameSceneEngine {
     for (const p of this.players) {
       const rig = this.playerRigs.get(p.id);
       if (rig) {
-        updatePlayerRigVisual(rig, p, p.id === controlled.id && !isGoalCelebration, this.simTime);
+        updatePlayerRigVisual(
+          rig,
+          p,
+          p.id === controlled.id && !isGoalCelebration,
+          this.simTime,
+          isGoalCelebration,
+          this.matchManager.lastGoalTeam,
+        );
       }
     }
 
     this.updateBallVisual(dt);
+    this.updateBallTrail(dt);
+    this.updateDustParticles(dt);
     this.updateParticles(dt);
     this.updateCrowdCheer(dt, isGoalCelebration);
 
@@ -672,6 +918,10 @@ export class GameSceneEngine {
       this.ball.z,
       isSprinting && controlled.stamina > 5,
       dt,
+      this.ball.vx,
+      this.ball.vz,
+      isGoalCelebration,
+      this.lastGoalX,
     );
 
     this.hudEmitAccum += dt;
@@ -819,12 +1069,18 @@ export class GameSceneEngine {
     this.stadium.dispose();
     this.ballVisual.dispose();
     for (const rig of this.playerRigs.values()) rig.dispose();
+    this.playerGeos.dispose();
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
+    this.trailMesh.geometry.dispose();
+    (this.trailMesh.material as THREE.Material).dispose();
+    this.dustMesh.geometry.dispose();
+    (this.dustMesh.material as THREE.Material).dispose();
     this.keyLight.shadow.map?.dispose();
     this.hemiLight.dispose();
     this.keyLight.dispose();
     this.rimLight.dispose();
+    this.fillLight.dispose();
     this.envRT.dispose();
     this.scene.clear();
 
