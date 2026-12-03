@@ -1,0 +1,6 @@
+{
+  "name": "Rising Star: Football Career",
+  "description": "A 3D 5v5 football career mode browser game with custom ball physics, tactical AI, floodlit stadium atmosphere, and player career progression.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
