@@ -1,7 +1,8 @@
 # 3D Player Model & Skeletal Animation Assets
 
-## Included Asset
-- `footballer_rig.glb` — Built-in project-authored glTF 2.0 binary skeletal footballer rig (174.6 KB, 22 bones, 8 material slots: `Kit_Jersey`, `Kit_Shorts`, `Kit_Socks`, `Boots`, `Skin`, `Face`, `Hair`, `Gloves`, and all 11 authored `AnimationClip`s). Generated deterministically via `npx tsx scripts/generateFootballerGLB.ts`.
+## Included Assets
+- `home_outfield.glb` — Realistic skeletal outfield footballer asset (29,912 skinned triangles, 32 skin joints, embedded WebP PBR textures, 11 optical mocap-retargeted `AnimationClip`s) generated via `scripts/buildFootballerAsset.py` using Blender + MPFB2 / MakeHuman CC0 1.0 assets (`human`, `eyes`, `eyebrow001`, `eyelashes01`, `short02` hair, `young_caucasian_male` skin, `toigo_basic_tucked_t-shirt`, `cortu_jeans_shorts`, `crude_high_socks`, `shoes03`) and optical motion capture from the CMU Graphics Lab Motion Capture Database (`mocap.cs.cmu.edu`, created with funding from NSF EIA-0196217; free for research and commercial projects worldwide).
+- `footballer_rig.glb` — Built-in project-authored fallback glTF 2.0 binary skeletal footballer rig (174.6 KB, 22 bones, 8 material slots: `Kit_Jersey`, `Kit_Shorts`, `Kit_Socks`, `Boots`, `Skin`, `Face`, `Hair`, `Gloves`, and all 11 authored `AnimationClip`s). Generated deterministically via `npx tsx scripts/generateFootballerGLB.ts`.
 
 ## Replacing With External Licensed GLB/GLTF Assets
 You can swap any team or goalkeeper appearance with external legally licensed models (CC0, MIT, Ready Player Me, or properly licensed Blender/Mixamo exports) without modifying gameplay code:

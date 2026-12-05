@@ -31,6 +31,7 @@ export interface LoadedPlayerAsset {
   availableClipNames: string[];
   targetScale: number;
   groundOffsetY: number;
+  hasEmbeddedPbr: boolean;
 }
 
 export interface ClonedPlayerModel {
@@ -39,6 +40,7 @@ export interface ClonedPlayerModel {
   clips: Partial<Record<AnimationStateKey, THREE.AnimationClip>>;
   skinnedMeshes: THREE.SkinnedMesh[];
   assetUrl: string;
+  hasEmbeddedPbr: boolean;
 }
 
 const CLIP_ALIASES: Record<AnimationStateKey, string[]> = {
@@ -96,6 +98,20 @@ function matchClipsByAlias(animations: THREE.AnimationClip[]): Partial<Record<An
   if (!mapped.Goal_Celebration) mapped.Goal_Celebration = mapped.Jump ?? mapped.Idle;
 
   return mapped;
+}
+
+function sanitizeHorizontalRootMotion(animations: THREE.AnimationClip[]): void {
+  for (const clip of animations) {
+    for (const track of clip.tracks) {
+      if (/^(Hips|mixamorig:?Hips|Root)\.position$/i.test(track.name)) {
+        const vals = track.values;
+        for (let i = 0; i + 2 < vals.length; i += 3) {
+          vals[i] = 0;
+          vals[i + 2] = 0;
+        }
+      }
+    }
+  }
 }
 
 export class FootballAssetManager {
@@ -198,6 +214,7 @@ export class FootballAssetManager {
     const targetScale = measuredHeight < 1.65 || measuredHeight > 1.92 ? 1.78 / measuredHeight : 1.0;
     const groundOffsetY = -box.min.y * targetScale;
 
+    let hasEmbeddedPbr = false;
     root.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -207,20 +224,27 @@ export class FootballAssetManager {
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const m of mats) {
           if (m && 'envMapIntensity' in m) {
-            (m as THREE.MeshStandardMaterial).envMapIntensity = 0.55;
+            const std = m as THREE.MeshStandardMaterial;
+            std.envMapIntensity = 0.55;
+            if (std.map || std.normalMap || std.roughnessMap || std.name.includes('_PBR')) {
+              hasEmbeddedPbr = true;
+            }
           }
         }
       }
     });
 
-    const clips = matchClipsByAlias(gltf.animations || []);
+    const animations = gltf.animations || [];
+    sanitizeHorizontalRootMotion(animations);
+    const clips = matchClipsByAlias(animations);
     const asset: LoadedPlayerAsset = {
       url,
       scene: root,
       clips,
-      availableClipNames: (gltf.animations || []).map((c) => c.name),
+      availableClipNames: animations.map((c) => c.name),
       targetScale,
       groundOffsetY,
+      hasEmbeddedPbr,
     };
 
     this.assetCache.set(url, asset);
@@ -259,6 +283,7 @@ export class FootballAssetManager {
       clips: asset.clips,
       skinnedMeshes,
       assetUrl: asset.url,
+      hasEmbeddedPbr: asset.hasEmbeddedPbr,
     };
   }
 

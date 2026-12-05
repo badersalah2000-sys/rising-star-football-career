@@ -2,7 +2,7 @@
   "version": 1,
   "defaultRig": "/models/footballer_rig.glb",
   "optionalOverrides": {
-    "homeOutfield": null,
+    "homeOutfield": "/models/home_outfield.glb",
     "awayOutfield": null,
     "homeGoalkeeper": null,
     "awayGoalkeeper": null

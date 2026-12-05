@@ -40,6 +40,10 @@ export interface PlayerVisualRig {
   actions: Partial<Record<AnimationStateKey, THREE.AnimationAction>>;
   jerseyMat: THREE.MeshStandardMaterial | null;
   jerseyTex: THREE.CanvasTexture | null;
+  backPrintMat: THREE.MeshStandardMaterial | null;
+  backPrintTex: THREE.CanvasTexture | null;
+  ownedMaterials: THREE.Material[];
+  ownedTextures: THREE.Texture[];
   prevFacing: number;
   prevKickTimer: number;
   prevTackleCooldown: number;
@@ -157,6 +161,77 @@ function createJerseyTexture(
   ctx.lineWidth = 11;
   ctx.strokeText(String(number), 256, 265);
   ctx.fillText(String(number), 256, 265);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createBackPrintTexture(number: number, playerName: string): THREE.CanvasTexture {
+  const w = 512;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  const surname = (playerName.split(' ').pop() || playerName).toUpperCase().slice(0, 11);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.lineWidth = 10;
+  ctx.font = '800 58px "Barlow Condensed", sans-serif';
+  ctx.strokeText(surname, w / 2, 86);
+  ctx.fillText(surname, w / 2, 86);
+
+  ctx.font = '900 285px "Barlow Condensed", sans-serif';
+  ctx.lineWidth = 18;
+  ctx.strokeText(String(number), w / 2, 315);
+  ctx.fillText(String(number), w / 2, 315);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createChestCrestTexture(primaryHex: string, secondaryHex: string): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.strokeStyle = secondaryHex;
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.moveTo(128, 22);
+  ctx.lineTo(214, 54);
+  ctx.lineTo(204, 158);
+  ctx.lineTo(128, 232);
+  ctx.lineTo(52, 158);
+  ctx.lineTo(42, 54);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = primaryHex;
+  ctx.beginPath();
+  ctx.arc(128, 120, 42, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.moveTo(128, 92);
+  ctx.lineTo(148, 128);
+  ctx.lineTo(128, 154);
+  ctx.lineTo(108, 128);
+  ctx.closePath();
+  ctx.fill();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -565,91 +640,205 @@ export function createPlayerRig(
   const actions: Partial<Record<AnimationStateKey, THREE.AnimationAction>> = {};
   let jerseyMat: THREE.MeshStandardMaterial | null = null;
   let jerseyTex: THREE.CanvasTexture | null = null;
+  let backPrintMat: THREE.MeshStandardMaterial | null = null;
+  let backPrintTex: THREE.CanvasTexture | null = null;
+  const ownedMaterials: THREE.Material[] = [];
+  const ownedTextures: THREE.Texture[] = [];
 
   if (cloned) {
     divePivot.add(cloned.modelRoot);
 
-    jerseyTex = createJerseyTexture(
-      colors.jerseyHex,
-      colors.secondaryHex,
-      player.shirtNumber,
-      player.name,
-      colors.isAway,
-    );
-    jerseyMat = new THREE.MeshStandardMaterial({
-      map: jerseyTex,
-      roughness: 0.65,
-      metalness: 0.04,
-      envMapIntensity: 0.55,
-    });
+    if (cloned.hasEmbeddedPbr) {
+      // Realistic PBR GLB path: keep embedded skin, eye, hair, cloth normal/bump & albedo maps intact
+      const pbrSkinModulations = [0xffffff, 0xf2d9c6, 0xdfb999, 0xb8845c, 0x8a5838, 0xf7e3d4];
+      const pbrHairModulations = [0x3b2a20, 0x1e1b18, 0x5c3c24, 0x825728, 0x111827, 0x473325];
+      const pbrBootModulations = [0xf8fafc, 0xfacc15, 0x38bdf8, 0xf43f5e, 0xa3e635, 0xf97316];
+      const seed = player.shirtNumber + (colors.isAway ? 3 : 0);
+      const skinMod = pbrSkinModulations[seed % pbrSkinModulations.length];
+      const hairMod = pbrHairModulations[(seed * 2) % pbrHairModulations.length];
+      const bootMod = pbrBootModulations[seed % pbrBootModulations.length];
 
-    const shortsMat = materialLib.getStandardMaterial(
-      `shorts_${colors.teamInfo.shortsColor}`,
-      colors.teamInfo.shortsColor,
-      0.68,
-      0.04,
-    );
-    const socksMat = materialLib.getStandardMaterial(
-      `socks_${colors.jerseyHex}`,
-      colors.jerseyHex,
-      0.72,
-      0.02,
-    );
-    const bootsMat = materialLib.getStandardMaterial(
-      `boots_${colors.bootHex}`,
-      colors.bootHex,
-      0.34,
-      0.14,
-    );
-    const skinMat = materialLib.getStandardMaterial(
-      `skin_${colors.skinHex}`,
-      colors.skinHex,
-      0.62,
-      0.02,
-    );
-    const faceMat = materialLib.getFaceMaterial(colors.skinHex, colors.hairHex, colors.hasBeard);
-    const hairMat = materialLib.getStandardMaterial(
-      `hair_${colors.hairHex}`,
-      colors.hairHex,
-      0.78,
-      0.05,
-    );
-    const gloveMat = materialLib.getStandardMaterial(
-      `glove_${colors.isAway ? 'away' : 'home'}`,
-      colors.isAway ? 0x0f172a : 0xf8fafc,
-      0.42,
-      0.05,
-    );
+      const resolvePbrMat = (orig: THREE.Material | undefined): { mat: THREE.Material | null; hideMesh?: boolean } => {
+        if (!orig) return { mat: null };
+        const lower = orig.name.toLowerCase();
 
-    const resolveMat = (matName: string): { mat: THREE.Material | null; hideMesh?: boolean } => {
-      const lower = matName.toLowerCase();
-      if (lower.includes('jersey') || lower.includes('shirt') || lower.includes('torso')) {
-        return { mat: jerseyMat };
+        if (lower.includes('glove')) {
+          if (!colors.isGK) return { mat: null, hideMesh: true };
+          const clonedMat = orig.clone() as THREE.MeshStandardMaterial;
+          clonedMat.color.setHex(colors.isAway ? 0x1e293b : 0xf8fafc);
+          ownedMaterials.push(clonedMat);
+          return { mat: clonedMat };
+        }
+
+        if (lower.includes('kit_back_print')) {
+          backPrintTex = createBackPrintTexture(player.shirtNumber, player.name);
+          backPrintMat = new THREE.MeshStandardMaterial({
+            map: backPrintTex,
+            transparent: true,
+            alphaTest: 0.12,
+            roughness: 0.55,
+            metalness: 0.02,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
+          });
+          ownedMaterials.push(backPrintMat);
+          return { mat: backPrintMat };
+        }
+
+        if (lower.includes('kit_chest_crest')) {
+          const crestTex = createChestCrestTexture(colors.jerseyHex, colors.secondaryHex);
+          ownedTextures.push(crestTex);
+          const crestMat = new THREE.MeshStandardMaterial({
+            map: crestTex,
+            transparent: true,
+            alphaTest: 0.12,
+            roughness: 0.5,
+            metalness: 0.08,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
+          });
+          ownedMaterials.push(crestMat);
+          return { mat: crestMat };
+        }
+
+        const clonedMat = orig.clone() as THREE.MeshStandardMaterial;
+        clonedMat.envMapIntensity = 0.55;
+        ownedMaterials.push(clonedMat);
+
+        if (lower.includes('jersey') || lower.includes('shirt')) {
+          clonedMat.color.set(colors.jerseyHex);
+          jerseyMat = clonedMat;
+        } else if (lower.includes('short')) {
+          clonedMat.color.set(colors.teamInfo.shortsColor);
+        } else if (lower.includes('sock')) {
+          clonedMat.color.set(colors.jerseyHex);
+        } else if (lower.includes('boot') || lower.includes('shoe') || lower.includes('cleat')) {
+          clonedMat.color.setHex(bootMod);
+          clonedMat.roughness = 0.34;
+          clonedMat.metalness = 0.12;
+        } else if (lower.includes('face_skin') || lower.includes('skin')) {
+          clonedMat.color.setHex(skinMod);
+          clonedMat.roughness = 0.58;
+        } else if (lower.includes('hair') || lower.includes('eyebrow') || lower.includes('eyelash')) {
+          clonedMat.color.setHex(hairMod);
+          clonedMat.alphaTest = 0.32;
+          clonedMat.transparent = false;
+          clonedMat.depthWrite = true;
+          clonedMat.side = THREE.DoubleSide;
+        } else if (lower.includes('high-poly') || lower.includes('eye')) {
+          clonedMat.roughness = 0.12;
+          clonedMat.metalness = 0.05;
+        }
+
+        return { mat: clonedMat };
+      };
+
+      for (const sm of cloned.skinnedMeshes) {
+        if (Array.isArray(sm.material)) {
+          let allHidden = true;
+          sm.material = sm.material.map((orig) => {
+            const res = resolvePbrMat(orig);
+            if (!res.hideMesh) allHidden = false;
+            return res.mat ?? orig;
+          });
+          if (allHidden) sm.visible = false;
+        } else {
+          const res = resolvePbrMat(sm.material);
+          if (res.hideMesh) {
+            sm.visible = false;
+          } else if (res.mat) {
+            sm.material = res.mat;
+          }
+        }
       }
-      if (lower.includes('short')) return { mat: shortsMat };
-      if (lower.includes('sock')) return { mat: socksMat };
-      if (lower.includes('boot') || lower.includes('shoe') || lower.includes('cleat')) return { mat: bootsMat };
-      if (lower.includes('face') || lower.includes('head')) return { mat: faceMat };
-      if (lower.includes('hair')) return { mat: hairMat };
-      if (lower.includes('glove')) {
-        return colors.isGK ? { mat: gloveMat } : { mat: null, hideMesh: true };
-      }
-      if (lower.includes('skin') || lower.includes('body')) return { mat: skinMat };
-      return { mat: null };
-    };
+    } else {
+      // Legacy fallback path for untextured footballer_rig.glb slots
+      jerseyTex = createJerseyTexture(
+        colors.jerseyHex,
+        colors.secondaryHex,
+        player.shirtNumber,
+        player.name,
+        colors.isAway,
+      );
+      jerseyMat = new THREE.MeshStandardMaterial({
+        map: jerseyTex,
+        roughness: 0.65,
+        metalness: 0.04,
+        envMapIntensity: 0.55,
+      });
 
-    for (const sm of cloned.skinnedMeshes) {
-      if (Array.isArray(sm.material)) {
-        sm.material = sm.material.map((orig) => {
-          const resolved = resolveMat(orig?.name || '');
-          return resolved.mat ?? orig;
-        });
-      } else {
-        const resolved = resolveMat(sm.material?.name || '');
-        if (resolved.hideMesh) {
-          sm.visible = false;
-        } else if (resolved.mat) {
-          sm.material = resolved.mat;
+      const shortsMat = materialLib.getStandardMaterial(
+        `shorts_${colors.teamInfo.shortsColor}`,
+        colors.teamInfo.shortsColor,
+        0.68,
+        0.04,
+      );
+      const socksMat = materialLib.getStandardMaterial(
+        `socks_${colors.jerseyHex}`,
+        colors.jerseyHex,
+        0.72,
+        0.02,
+      );
+      const bootsMat = materialLib.getStandardMaterial(
+        `boots_${colors.bootHex}`,
+        colors.bootHex,
+        0.34,
+        0.14,
+      );
+      const skinMat = materialLib.getStandardMaterial(
+        `skin_${colors.skinHex}`,
+        colors.skinHex,
+        0.62,
+        0.02,
+      );
+      const faceMat = materialLib.getFaceMaterial(colors.skinHex, colors.hairHex, colors.hasBeard);
+      const hairMat = materialLib.getStandardMaterial(
+        `hair_${colors.hairHex}`,
+        colors.hairHex,
+        0.78,
+        0.05,
+      );
+      const gloveMat = materialLib.getStandardMaterial(
+        `glove_${colors.isAway ? 'away' : 'home'}`,
+        colors.isAway ? 0x0f172a : 0xf8fafc,
+        0.42,
+        0.05,
+      );
+
+      const resolveMat = (matName: string): { mat: THREE.Material | null; hideMesh?: boolean } => {
+        const lower = matName.toLowerCase();
+        if (lower.includes('jersey') || lower.includes('shirt') || lower.includes('torso')) {
+          return { mat: jerseyMat };
+        }
+        if (lower.includes('short')) return { mat: shortsMat };
+        if (lower.includes('sock')) return { mat: socksMat };
+        if (lower.includes('boot') || lower.includes('shoe') || lower.includes('cleat')) return { mat: bootsMat };
+        if (lower.includes('face') || lower.includes('head')) return { mat: faceMat };
+        if (lower.includes('hair')) return { mat: hairMat };
+        if (lower.includes('glove')) {
+          return colors.isGK ? { mat: gloveMat } : { mat: null, hideMesh: true };
+        }
+        if (lower.includes('skin') || lower.includes('body')) return { mat: skinMat };
+        return { mat: null };
+      };
+
+      for (const sm of cloned.skinnedMeshes) {
+        if (Array.isArray(sm.material)) {
+          sm.material = sm.material.map((orig) => {
+            const resolved = resolveMat(orig?.name || '');
+            return resolved.mat ?? orig;
+          });
+        } else {
+          const resolved = resolveMat(sm.material?.name || '');
+          if (resolved.hideMesh) {
+            sm.visible = false;
+          } else if (resolved.mat) {
+            sm.material = resolved.mat;
+          }
         }
       }
     }
@@ -704,6 +893,10 @@ export function createPlayerRig(
     actions,
     jerseyMat,
     jerseyTex,
+    backPrintMat,
+    backPrintTex,
+    ownedMaterials,
+    ownedTextures,
     prevFacing: player.facing,
     prevKickTimer: 0,
     prevTackleCooldown: 0,
@@ -722,6 +915,15 @@ export function createPlayerRig(
       Goal_Celebration: 0,
     },
     updateJerseyAppearance: (updatedPlayer: PlayerSimData) => {
+      if (rig.backPrintMat) {
+        const nextPrint = createBackPrintTexture(updatedPlayer.shirtNumber, updatedPlayer.name);
+        const oldPrint = rig.backPrintTex;
+        rig.backPrintTex = nextPrint;
+        rig.backPrintMat.map = nextPrint;
+        rig.backPrintMat.needsUpdate = true;
+        oldPrint?.dispose();
+        return;
+      }
       if (!rig.jerseyMat) return;
       const updatedColors = getPlayerAppearanceColors(updatedPlayer);
       const nextTex = createJerseyTexture(
@@ -743,7 +945,12 @@ export function createPlayerRig(
         rig.mixer.uncacheRoot(rig.model.rigScene);
       }
       rig.jerseyTex?.dispose();
-      rig.jerseyMat?.dispose();
+      rig.backPrintTex?.dispose();
+      if (!rig.model?.hasEmbeddedPbr) {
+        rig.jerseyMat?.dispose();
+      }
+      for (const tex of rig.ownedTextures) tex.dispose();
+      for (const mat of rig.ownedMaterials) mat.dispose();
     },
   };
 
