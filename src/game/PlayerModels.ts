@@ -181,16 +181,16 @@ function createBackPrintTexture(number: number, playerName: string): THREE.Canva
   ctx.textBaseline = 'middle';
 
   ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
-  ctx.lineWidth = 10;
-  ctx.font = '800 58px "Barlow Condensed", sans-serif';
-  ctx.strokeText(surname, w / 2, 86);
-  ctx.fillText(surname, w / 2, 86);
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.78)';
+  ctx.lineWidth = 11;
+  ctx.font = '800 66px "Barlow Condensed", sans-serif';
+  ctx.strokeText(surname, w / 2, 84);
+  ctx.fillText(surname, w / 2, 84);
 
-  ctx.font = '900 285px "Barlow Condensed", sans-serif';
+  ctx.font = '900 280px "Barlow Condensed", sans-serif';
   ctx.lineWidth = 18;
-  ctx.strokeText(String(number), w / 2, 315);
-  ctx.fillText(String(number), w / 2, 315);
+  ctx.strokeText(String(number), w / 2, 305);
+  ctx.fillText(String(number), w / 2, 305);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -650,9 +650,9 @@ export function createPlayerRig(
 
     if (cloned.hasEmbeddedPbr) {
       // Realistic PBR GLB path: keep embedded skin, eye, hair, cloth normal/bump & albedo maps intact
-      const pbrSkinModulations = [0xffffff, 0xf2d9c6, 0xdfb999, 0xb8845c, 0x8a5838, 0xf7e3d4];
+      const pbrSkinModulations = [0xffffff, 0xfff8f2, 0xfdf3ea, 0xf8ecdf, 0xf4e4d4, 0xfff5ec];
       const pbrHairModulations = [0x3b2a20, 0x1e1b18, 0x5c3c24, 0x825728, 0x111827, 0x473325];
-      const pbrBootModulations = [0xf8fafc, 0xfacc15, 0x38bdf8, 0xf43f5e, 0xa3e635, 0xf97316];
+      const pbrBootModulations = [0xf8fafc, 0xfacc15, 0xf43f5e, 0xa3e635, 0xf97316, 0x0f172a];
       const seed = player.shirtNumber + (colors.isAway ? 3 : 0);
       const skinMod = pbrSkinModulations[seed % pbrSkinModulations.length];
       const hairMod = pbrHairModulations[(seed * 2) % pbrHairModulations.length];
