@@ -23,13 +23,14 @@ export class CameraController {
 
   public updateTitleOrbit(camera: THREE.PerspectiveCamera, dt: number): void {
     this.titleAngle += dt * 0.13;
-    const radius = 37;
-    const camX = Math.cos(this.titleAngle) * radius;
-    const camZ = Math.sin(this.titleAngle) * (radius * 0.74);
-    const camY = 14.2 + Math.sin(this.titleAngle * 1.4) * 2.2;
+    const radiusX = 33;
+    const radiusZ = 22;
+    const camX = Math.cos(this.titleAngle) * radiusX;
+    const camZ = Math.sin(this.titleAngle) * radiusZ;
+    const camY = 23.5 + Math.sin(this.titleAngle * 1.4) * 1.5;
 
     camera.position.set(camX, camY, camZ);
-    this.currentLook.set(0, 1.4, 0);
+    this.currentLook.set(0, 1.5, 0);
     camera.lookAt(this.currentLook);
   }
 
@@ -85,7 +86,7 @@ export class CameraController {
       const camHeight = 9.5 + widePull * 0.52 - attackingFactor * 0.65;
 
       _desiredPos.set(
-        Math.max(-38, Math.min(20, focusX - camBack)),
+        Math.max(-33.4, Math.min(20, focusX - camBack)),
         camHeight,
         Math.max(-19, Math.min(19, focusZ * 0.68 + 4.3 + widePull * 0.35)),
       );

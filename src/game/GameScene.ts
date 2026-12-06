@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { FootballAssetManager } from './AssetManager';
 import {
   BallState,
@@ -51,6 +50,59 @@ const _particleDummy = new THREE.Object3D();
 const _trailDummy = new THREE.Object3D();
 const _dustDummy = new THREE.Object3D();
 const _particleColor = new THREE.Color();
+
+function buildStadiumEnvironmentScene(): { scene: THREE.Scene; dispose: () => void } {
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x091529);
+  const disposables: Array<{ dispose: () => void }> = [];
+
+  const skyGeo = new THREE.SphereGeometry(50, 24, 14);
+  const skyMat = new THREE.MeshBasicMaterial({ color: 0x0b1a33, side: THREE.BackSide });
+  envScene.add(new THREE.Mesh(skyGeo, skyMat));
+  disposables.push(skyGeo, skyMat);
+
+  const turfGeo = new THREE.CircleGeometry(36, 24);
+  const turfMat = new THREE.MeshBasicMaterial({ color: 0x1a5630 });
+  const turf = new THREE.Mesh(turfGeo, turfMat);
+  turf.rotation.x = -Math.PI / 2;
+  turf.position.y = -4;
+  envScene.add(turf);
+  disposables.push(turfGeo, turfMat);
+
+  const ringGeo = new THREE.TorusGeometry(28, 0.9, 6, 32);
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 3;
+  envScene.add(ring);
+  disposables.push(ringGeo, ringMat);
+
+  const floodGeo = new THREE.PlaneGeometry(7, 4);
+  const floodMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(3.8, 3.5, 2.9),
+    side: THREE.DoubleSide,
+  });
+  disposables.push(floodGeo, floodMat);
+  for (const [fx, fz] of [
+    [-26, -19],
+    [26, -19],
+    [-26, 19],
+    [26, 19],
+  ]) {
+    const panel = new THREE.Mesh(floodGeo, floodMat);
+    panel.position.set(fx, 19, fz);
+    panel.lookAt(0, 0, 0);
+    envScene.add(panel);
+  }
+
+  return {
+    scene: envScene,
+    dispose: () => {
+      for (const item of disposables) item.dispose();
+      envScene.clear();
+    },
+  };
+}
 
 interface ConfettiParticle {
   active: boolean;
@@ -194,29 +246,29 @@ export class GameSceneEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x09162a);
-    this.scene.fog = new THREE.FogExp2(0x0c192e, 0.0062);
+    this.scene.background = new THREE.Color(0x071222);
+    this.scene.fog = new THREE.FogExp2(0x0c1b33, 0.0052);
 
     this.camera = new THREE.PerspectiveCamera(48, width / height, 0.25, 340);
 
-    // Procedural studio/stadium environment reflections
+    // Procedural Night Stadium environment reflections (turf bounce + twilight sky + 4 floodlight emitters)
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    const stadiumEnv = buildStadiumEnvironmentScene();
+    this.envRT = pmremGenerator.fromScene(stadiumEnv.scene, 0.04);
     this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = 0.55;
-    roomEnv.dispose();
+    this.scene.environmentIntensity = 0.56;
+    stadiumEnv.dispose();
     pmremGenerator.dispose();
 
     // 4-Light Stadium Broadcast Rig (Key Floodlight + Sky/Turf Hemi + Cyan Rim + Opposite Warm Fill)
-    this.hemiLight = new THREE.HemisphereLight(0x7fb5ff, 0x164a2c, 0.72);
+    this.hemiLight = new THREE.HemisphereLight(0x7cb2ff, 0x164228, 0.72);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff2dc, 1.92);
+    this.keyLight = new THREE.DirectionalLight(0xfff3de, 2.05);
     this.keyLight.position.set(-22, 34, 18);
     this.keyLight.shadow.camera.near = 5;
-    this.keyLight.shadow.camera.far = 95;
-    const d = 36;
+    this.keyLight.shadow.camera.far = 90;
+    const d = 24;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
@@ -225,12 +277,13 @@ export class GameSceneEngine {
     this.keyLight.shadow.normalBias = 0.02;
     this.keyLight.shadow.radius = 2.5;
     this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.85);
+    this.rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.78);
     this.rimLight.position.set(26, 18, -22);
     this.scene.add(this.rimLight);
 
-    this.fillLight = new THREE.DirectionalLight(0xfde68a, 0.36);
+    this.fillLight = new THREE.DirectionalLight(0xfde68a, 0.30);
     this.fillLight.position.set(18, 22, 28);
     this.scene.add(this.fillLight);
 
@@ -295,7 +348,7 @@ export class GameSceneEngine {
     this.scene.add(this.trailMesh);
 
     // Build Pooled Turf Dust Burst
-    const dustGeo = new THREE.DodecahedronGeometry(0.075, 0);
+    const dustGeo = new THREE.BoxGeometry(0.055, 0.022, 0.09);
     const dustMat = new THREE.MeshStandardMaterial({
       color: 0x4d7c3f,
       roughness: 0.95,
@@ -389,6 +442,9 @@ export class GameSceneEngine {
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestoredBound);
 
     this.emitHudSnapshot();
+    if (import.meta.env.DEV) {
+      (window as unknown as { __RISING_STAR_ENGINE__?: GameSceneEngine }).__RISING_STAR_ENGINE__ = this;
+    }
     this.lastTimestamp = performance.now();
     if (!document.hidden) {
       this.scheduleNextTick();
@@ -469,10 +525,7 @@ export class GameSceneEngine {
       this.keyLight.shadow.map = null;
     }
 
-    const showCones = quality !== 'Low';
-    for (const cone of this.stadium.floodlightCones) {
-      cone.visible = showCones;
-    }
+    this.stadium.applyQuality(quality, this.isSoftwareGl);
     if (quality === 'Low') {
       this.trailMesh.visible = false;
       this.dustMesh.visible = false;
@@ -504,6 +557,7 @@ export class GameSceneEngine {
     this.matchManager.startNewMatch('home_ST');
     const user = this.players.find((p) => p.id === this.matchManager.controlledPlayerId);
     this.cameraController.resetToMatchView(this.camera, user?.x ?? 0, user?.z ?? 0);
+    this.updateKeyShadowFrustum(user?.x ?? 0, user?.z ?? 0);
     this.soundEngine.playWhistle('short');
     this.callbacks.onStateChange('playing');
     this.emitHudSnapshot();
@@ -537,6 +591,7 @@ export class GameSceneEngine {
     resetPlayersToKickoff(this.players);
     resetBallToCenter(this.ball);
     this.playerController.clearAllInputs();
+    this.updateKeyShadowFrustum(0, 0);
     this.callbacks.onStateChange('title');
     this.emitHudSnapshot();
   }
@@ -725,6 +780,7 @@ export class GameSceneEngine {
     const count = this.stadium.crowdCount;
     const base = this.stadium.crowdBasePositions;
     const scales = this.stadium.crowdBaseScales;
+    const yaws = this.stadium.crowdBaseYaws;
 
     for (let i = 0; i < count; i += 2) {
       const bx = base[i * 3];
@@ -733,7 +789,7 @@ export class GameSceneEngine {
       const bs = scales[i] || 1;
       const bob = Math.abs(Math.sin(this.simTime * freq + i * 0.7)) * amp;
       _crowdDummy.position.set(bx, by + bob, bz);
-      _crowdDummy.rotation.y = Math.atan2(-bx, -bz);
+      _crowdDummy.rotation.y = yaws[i] ?? Math.atan2(-bx, -bz);
       _crowdDummy.scale.set(bs, bs, bs);
       _crowdDummy.updateMatrix();
       this.stadium.crowdMesh.setMatrixAt(i, _crowdDummy.matrix);
@@ -746,6 +802,14 @@ export class GameSceneEngine {
     for (let i = 0; i < flags.length; i++) {
       flags[i].rotation.y = Math.sin(this.simTime * 4.2 + i * 1.3) * 0.28 + 0.15;
     }
+  }
+
+  private updateKeyShadowFrustum(focusX: number, focusZ: number): void {
+    const cx = Math.max(-20, Math.min(20, focusX));
+    const cz = Math.max(-10, Math.min(10, focusZ));
+    this.keyLight.target.position.set(cx, 0, cz);
+    this.keyLight.position.set(cx - 22, 34, cz + 18);
+    this.keyLight.target.updateMatrixWorld();
   }
 
   private stepSimulation(dt: number): void {
@@ -956,6 +1020,12 @@ export class GameSceneEngine {
     this.updateDustParticles(dt);
     this.updateParticles(dt);
     this.updateCrowdCheer(dt, isGoalCelebration);
+    if (!this.isSoftwareGl && this.quality !== 'Low') {
+      this.updateKeyShadowFrustum(
+        controlled.x * 0.5 + this.ball.x * 0.5,
+        controlled.z * 0.5 + this.ball.z * 0.5,
+      );
+    }
 
     this.cameraController.updateFollow(
       this.camera,
@@ -1134,6 +1204,9 @@ export class GameSceneEngine {
     this.scene.clear();
 
     this.renderer.dispose();
+    if (import.meta.env.DEV) {
+      delete (window as unknown as { __RISING_STAR_ENGINE__?: GameSceneEngine }).__RISING_STAR_ENGINE__;
+    }
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
